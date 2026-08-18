@@ -4,20 +4,38 @@ import Icon from './Icon.vue';
 import IconBtn from './IconBtn.vue';
 import { state, api } from '../store.js';
 
+const upd = computed(() => state.appUpdate || {});
+const status = computed(() => upd.value.status);
+const dismissed = computed(() => !!upd.value.dismissed);
+
 const show = computed(() =>
-  state.appUpdate?.status === 'available' && !state.appUpdate?.dismissed
+  !dismissed.value && (status.value === 'downloading' || status.value === 'downloaded')
 );
-const latest = computed(() => state.appUpdate?.latestVersion || '');
+const latest = computed(() => upd.value.latestVersion || '');
+const percent = computed(() => Math.round(upd.value.progress?.percent || 0));
+
+const title = computed(() => {
+  if (status.value === 'downloaded') return `Airfetch v${latest.value} is ready to install`;
+  return `Downloading Airfetch v${latest.value}…`;
+});
+const sub = computed(() => {
+  if (status.value === 'downloaded') return 'Restart Airfetch to apply the update.';
+  return `${percent.value}%`;
+});
 </script>
 
 <template>
   <div v-if="show" id="update-banner">
     <span class="inline-icon"><Icon name="download" /></span>
     <div class="update-body">
-      <div class="update-title">Airfetch v{{ latest }} is available</div>
-      <div class="update-sub">A new version is ready to install.</div>
+      <div class="update-title">{{ title }}</div>
+      <div class="update-sub">{{ sub }}</div>
     </div>
-    <button class="primary small" @click="api.openReleasePage()">Install now</button>
+    <button
+      v-if="status === 'downloaded'"
+      class="primary small"
+      @click="api.installAppUpdate()"
+    >Restart now</button>
     <IconBtn icon="x" small plain title="Dismiss" @click="api.dismissAppUpdate()" />
   </div>
 </template>

@@ -22,6 +22,7 @@
     "vite": "^8.0.10"
   },
   "dependencies": {
+    "electron-updater": "^6.8.3",
     "vue": "^3.5.33"
   },
   "build": {
@@ -31,6 +32,13 @@
       "output": "dist",
       "buildResources": "build"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "genericmilk",
+        "repo": "airfetch"
+      }
+    ],
     "files": [
       "main.js",
       "preload.js",

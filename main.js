@@ -55,6 +55,7 @@ const BROWSERS = [
   { id: 'chrome',       label: 'Chrome',        ytdlp: 'chrome',   ua: CHROME_UA },
   { id: 'chromeCanary', label: 'Chrome Canary', ytdlp: 'chrome',   ua: CHROME_UA },
   { id: 'arc',          label: 'Arc',           ytdlp: 'chrome',   ua: CHROME_UA },
+  { id: 'dia',          label: 'Dia',           ytdlp: 'chrome',   ua: CHROME_UA },
   { id: 'firefox',      label: 'Firefox',       ytdlp: 'firefox',  ua: FIREFOX_UA },
   { id: 'edge',         label: 'Edge',          ytdlp: 'edge',     ua: EDGE_UA },
   { id: 'brave',        label: 'Brave',         ytdlp: 'brave',    ua: CHROME_UA },
@@ -66,6 +67,24 @@ const BROWSERS = [
 function userAgentFor(browserId) {
   const b = BROWSERS.find(x => x.id === browserId);
   return b ? b.ua : null;
+}
+
+// curl_cffi only ships Chrome/Edge/Safari fingerprints, so every Chromium
+// browser (and Firefox, which has no target of its own) maps to "chrome" and
+// only Safari gets "safari". The family name lets yt-dlp pick the newest
+// build it bundles — see chooseImpersonate / probeImpersonateTargets.
+function impersonateTargetFor(browserId) {
+  return browserId === 'safari' ? 'safari' : 'chrome';
+}
+
+// Decide which --impersonate target to pass for these options. Returns null
+// when the user already set their own --impersonate in custom args, or when
+// the active binary can't actually do the target (Homebrew yt-dlp usually
+// lacks curl_cffi). `supported` is the Set produced by probeImpersonateTargets.
+function chooseImpersonate(opts, supported) {
+  if (/(^|\s)--impersonate(\s|=|$)/.test(opts.customArgs || '')) return null;
+  const target = impersonateTargetFor(opts.cookiesFromBrowser);
+  return supported && supported.has(target) ? target : null;
 }
 
 const DEFAULT_OPTIONS = () => ({
@@ -143,6 +162,12 @@ function buildArguments(opts, urls) {
 
   const ua = userAgentFor(opts.cookiesFromBrowser);
   if (ua) args.push('--user-agent', ua);
+  // PornHub (and a growing set of sites) reject yt-dlp's default request
+  // backend with HTTP 410 Gone — they fingerprint the TLS/HTTP2 handshake and
+  // only answer real browsers. --impersonate replays a genuine browser
+  // fingerprint via curl_cffi and clears the 410. Set by launchProcess /
+  // buildCommandPreview only when the active binary actually supports it.
+  if (opts._impersonate) args.push('--impersonate', opts._impersonate);
 
   const heightLimits = {
     q2160: 2160, q1440: 1440, q1080: 1080,
@@ -208,29 +233,28 @@ function buildArguments(opts, urls) {
   if (opts.writeInfoJSON) args.push('--write-info-json');
 
   const browser = BROWSERS.find(b => b.id === opts.cookiesFromBrowser);
-  // Arc on macOS encrypts its cookies with a key stored under the
-  // "Arc Safe Storage" Keychain entry, but yt-dlp's --cookies-from-browser
-  // only knows how to look up Chromium's "Chrome Safe Storage" — so every
-  // cookie fails to decrypt and the request goes out as if logged-out.
-  // Manager.start() decrypts Arc's cookie jar ahead of time and stashes the
-  // resulting Netscape file path on opts; we feed that via --cookies instead.
+  // Arc and Dia on macOS encrypt cookies with their own Keychain entries,
+  // while yt-dlp's Chrome reader only looks up "Chrome Safe Storage". Their
+  // jars are decrypted ahead of time and supplied as Netscape cookie files.
   if (opts.cookiesFromBrowser === 'arc' && opts._arcCookiesFile) {
     args.push('--cookies', opts._arcCookiesFile);
+  } else if (opts.cookiesFromBrowser === 'dia' && opts._diaCookiesFile) {
+    args.push('--cookies', opts._diaCookiesFile);
   } else if (browser && browser.ytdlp) {
     let spec = browser.ytdlp;
     let skip = false;
     const profile = (opts.cookiesBrowserProfile || '').trim();
-    if (opts.cookiesFromBrowser === 'arc') {
-      // Arc-specific resolution: a profile hint like "Profile 1" must be
-      // joined to Arc's User Data dir, not handed verbatim to yt-dlp
+    if (opts.cookiesFromBrowser === 'arc' || opts.cookiesFromBrowser === 'dia') {
+      // Chromium-based browsers with non-standard user-data dirs need a
+      // profile hint joined to that browser's root, not handed verbatim to yt-dlp
       // (which would resolve it against Chrome's standard path). On macOS
       // this fallback only fires when our own decryption couldn't run; on
       // Windows it's the primary path because Chromium's master key is a
       // DPAPI blob inside `Local State` next to the profile and yt-dlp
       // can decrypt it natively without any per-app keyring lookup.
-      const arcRoot = ARC_USER_DATA();
-      const profileDir = pickArcProfileDir(profile)
-        || (arcRoot ? path.join(arcRoot, 'Default') : null);
+      const userData = opts.cookiesFromBrowser === 'arc' ? ARC_USER_DATA() : DIA_USER_DATA();
+      const profileDir = (opts.cookiesFromBrowser === 'arc' ? pickArcProfileDir(profile) : pickDiaProfileDir(profile))
+        || (userData ? path.join(userData, 'Default') : null);
       // Linux: Arc doesn't ship there, so leave cookies off rather than
       // emitting a bogus path that would clutter logs with errors.
       if (!profileDir) skip = true;
@@ -342,6 +366,69 @@ function probeVersion(binPath) {
       resolve('');
     }
   });
+}
+
+// Which browser-impersonation families the binary can actually do. The macOS
+// and Windows PyInstaller bundles ship curl_cffi (Chrome/Edge/Safari/Firefox
+// targets); a Homebrew/system yt-dlp usually doesn't, in which case passing
+// --impersonate aborts every download. The answer never changes for a given
+// binary, so we cache it per path. resolveYtdlp warms the cache asynchronously
+// at startup; launchProcess falls back to a one-time synchronous probe so a
+// download fired during that warm-up window still gets the flag right (the Arc
+// cookie export already runs synchronously on the same path).
+const impersonateSupportCache = new Map(); // binPath → Set<family>
+
+// Parse `yt-dlp --list-impersonate-targets` into a Set of lowercased families,
+// e.g. {'chrome','edge','safari','firefox'}. Empty when none are available.
+function parseImpersonateTargets(out) {
+  const set = new Set();
+  for (const line of (out || '').split('\n')) {
+    if (/\(unavailable\)/i.test(line)) continue;   // listed but no backend
+    const m = line.match(/^\s*([A-Za-z]+)[-\s]/);   // "Chrome-136 …" → chrome
+    if (m) set.add(m[1].toLowerCase());
+  }
+  set.delete('client');                             // strip the table header
+  return set;
+}
+
+// Async warm-up. Caches only on a clean exit so a transiently missing binary
+// isn't pinned to an empty result.
+function probeImpersonateTargets(binPath) {
+  return new Promise((resolve) => {
+    if (!binPath) return resolve(new Set());
+    if (impersonateSupportCache.has(binPath)) return resolve(impersonateSupportCache.get(binPath));
+    let done = false;
+    const finish = (set, cache) => {
+      if (done) return; done = true;
+      if (cache) impersonateSupportCache.set(binPath, set);
+      resolve(set);
+    };
+    try {
+      const child = spawn(binPath, ['--list-impersonate-targets'],
+        { stdio: ['ignore', 'pipe', 'ignore'] });
+      let out = '';
+      child.stdout.on('data', d => { out += d.toString(); });
+      child.on('error', () => finish(new Set(), false));
+      child.on('close', code => finish(parseImpersonateTargets(out), code === 0));
+    } catch { finish(new Set(), false); }
+  });
+}
+
+// Synchronous, cached counterpart used at spawn time when the async warm-up
+// hasn't landed yet. Blocks once (~1–3 s for the PyInstaller bundle) per
+// binary, then every later call is an instant cache hit.
+function impersonateTargetsSync(binPath) {
+  if (!binPath) return new Set();
+  if (impersonateSupportCache.has(binPath)) return impersonateSupportCache.get(binPath);
+  try {
+    const res = spawnSync(binPath, ['--list-impersonate-targets'], { encoding: 'utf8' });
+    if (!res.error && res.status === 0) {
+      const set = parseImpersonateTargets(res.stdout || '');
+      impersonateSupportCache.set(binPath, set);
+      return set;
+    }
+  } catch { /* fall through to empty, uncached */ }
+  return new Set();
 }
 
 // ────────────────────────────────────────────────── yt-dlp installer ──────
@@ -560,6 +647,12 @@ function ARC_USER_DATA() {
   return null;
 }
 const ARC_KEYCHAIN_SERVICE = 'Arc Safe Storage';
+function DIA_USER_DATA() {
+  return process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library/Application Support/Dia/User Data')
+    : null;
+}
+const DIA_KEYCHAIN_SERVICE = 'Dia Safe Storage';
 const PBKDF2_SALT = 'saltysalt';
 const PBKDF2_ITER = 1003;
 const AES_KEY_LEN = 16;
@@ -593,14 +686,63 @@ function pickArcProfileDir(profileHint) {
   return best;
 }
 
-function getArcAesKey() {
-  const res = spawnSync(
+function pickDiaProfileDir(profileHint) {
+  const base = DIA_USER_DATA();
+  if (!base) return null;
+  const trimmed = (profileHint || '').trim();
+  if (trimmed) return path.isAbsolute(trimmed) ? trimmed : path.join(base, trimmed);
+  let entries;
+  try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { return null; }
+  let best = null;
+  let bestMtime = 0;
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    if (e.name !== 'Default' && !/^Profile \d+$/.test(e.name)) continue;
+    const cookiesPath = path.join(base, e.name, 'Cookies');
+    let st;
+    try { st = fs.statSync(cookiesPath); } catch { continue; }
+    if (st.mtimeMs > bestMtime) { best = path.join(base, e.name); bestMtime = st.mtimeMs; }
+  }
+  return best;
+}
+
+// Promise wrapper around spawn that collects stdout/stderr and mirrors the
+// spawnSync result shape ({ status, stdout, stderr }). Unlike spawnSync it
+// never blocks the event loop — essential on the cookie-export path, which
+// feeds the download spawn and used to freeze every IPC frame (and the UI)
+// for the ~300-500 ms the synchronous sqlite3 work took.
+function spawnAsync(cmd, args) {
+  return new Promise((resolve) => {
+    let child;
+    try { child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (err) { return resolve({ status: -1, stdout: '', stderr: String(err && err.message || err) }); }
+    const out = [], errb = [];
+    child.stdout.on('data', d => out.push(d));
+    child.stderr.on('data', d => errb.push(d));
+    child.on('error', err => resolve({ status: -1, stdout: '', stderr: String(err && err.message || err) }));
+    child.on('close', code => resolve({
+      status: code,
+      stdout: Buffer.concat(out).toString('utf8'),
+      stderr: Buffer.concat(errb).toString('utf8'),
+    }));
+  });
+}
+
+async function getArcAesKey() {
+  return getChromiumAesKey(ARC_KEYCHAIN_SERVICE, 'Arc');
+}
+
+async function getDiaAesKey() {
+  return getChromiumAesKey(DIA_KEYCHAIN_SERVICE, 'Dia');
+}
+
+async function getChromiumAesKey(keychainService, browserName) {
+  const res = await spawnAsync(
     '/usr/bin/security',
-    ['find-generic-password', '-w', '-s', ARC_KEYCHAIN_SERVICE],
-    { encoding: 'utf8' },
+    ['find-generic-password', '-w', '-s', keychainService],
   );
   if (res.status !== 0 || !res.stdout) {
-    throw new Error('Arc Safe Storage password not found in macOS Keychain');
+    throw new Error(`${browserName} Safe Storage password not found in macOS Keychain`);
   }
   const password = res.stdout.replace(/[\r\n]+$/, '');
   return require('node:crypto').pbkdf2Sync(
@@ -646,20 +788,19 @@ function decryptArcCookieValue(key, hex) {
 // Decrypts every cookie in the chosen Arc profile and writes a Netscape
 // cookies.txt to the system tmpdir. Returns the absolute path. Caller owns
 // cleanup via cleanupArcCookieFile().
-function exportArcCookies(profileHint) {
+async function exportArcCookies(profileHint) {
   const profileDir = pickArcProfileDir(profileHint);
   if (!profileDir) throw new Error('No Arc profile directory found');
   const cookiesDb = path.join(profileDir, 'Cookies');
   if (!fs.existsSync(cookiesDb)) throw new Error(`Arc cookies database missing: ${cookiesDb}`);
-  const key = getArcAesKey();
+  const key = await getArcAesKey();
 
   // VACUUM INTO produces a consistent snapshot even when Arc has the live DB
   // open with WAL pages outstanding. A plain copy can miss recent writes.
   const tmpDb = path.join(os.tmpdir(), `airfetch-arc-${randomUUID()}.db`);
-  const vac = spawnSync(
+  const vac = await spawnAsync(
     '/usr/bin/sqlite3',
     [cookiesDb, `VACUUM INTO '${tmpDb.replace(/'/g, "''")}'`],
-    { encoding: 'utf8' },
   );
   if (vac.status !== 0) {
     // Fallback: best-effort copy. Less correct but better than failing.
@@ -668,9 +809,8 @@ function exportArcCookies(profileHint) {
   }
 
   const sql = 'SELECT host_key, path, is_secure, expires_utc, name, hex(encrypted_value), is_httponly FROM cookies;';
-  const sq = spawnSync(
+  const sq = await spawnAsync(
     '/usr/bin/sqlite3', ['-separator', '\t', tmpDb, sql],
-    { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
   );
   try { fs.unlinkSync(tmpDb); } catch { /* ok */ }
   if (sq.status !== 0) throw new Error(`sqlite3 read failed: ${sq.stderr || 'unknown'}`);
@@ -706,6 +846,47 @@ function exportArcCookies(profileHint) {
   return outPath;
 }
 
+async function exportDiaCookies(profileHint) {
+  const profileDir = pickDiaProfileDir(profileHint);
+  if (!profileDir) throw new Error('No Dia profile directory found');
+  const cookiesDb = path.join(profileDir, 'Cookies');
+  if (!fs.existsSync(cookiesDb)) throw new Error(`Dia cookies database missing: ${cookiesDb}`);
+  const key = await getDiaAesKey();
+  const tmpDb = path.join(os.tmpdir(), `airfetch-dia-${randomUUID()}.db`);
+  const vac = await spawnAsync('/usr/bin/sqlite3', [cookiesDb, `VACUUM INTO '${tmpDb.replace(/'/g, "''")}'`]);
+  if (vac.status !== 0) {
+    try { fs.copyFileSync(cookiesDb, tmpDb); }
+    catch (err) { throw new Error(`Cannot snapshot Dia cookies DB: ${vac.stderr || err.message}`); }
+  }
+  const sql = 'SELECT host_key, path, is_secure, expires_utc, name, hex(encrypted_value), is_httponly FROM cookies;';
+  const sq = await spawnAsync('/usr/bin/sqlite3', ['-separator', '\t', tmpDb, sql]);
+  try { fs.unlinkSync(tmpDb); } catch { /* ok */ }
+  if (sq.status !== 0) throw new Error(`sqlite3 read failed: ${sq.stderr || 'unknown'}`);
+
+  const lines = ['# Netscape HTTP Cookie File', '# Generated by Airfetch', ''];
+  let total = 0, ok = 0;
+  for (const row of sq.stdout.split('\n')) {
+    if (!row) continue;
+    total++;
+    const parts = row.split('\t');
+    if (parts.length < 7) continue;
+    const [host, ckPath, isSec, expires, name, hex, httponly] = parts;
+    if (!host || !name) continue;
+    const value = decryptArcCookieValue(key, hex);
+    if (value === null || /[\t\r\n]/.test(value)) continue;
+    ok++;
+    const exp = expires === '0' ? '0' : Math.max(0, Math.floor(Number(expires) / 1_000_000 - 11644473600));
+    const flag = host.startsWith('.') ? 'TRUE' : 'FALSE';
+    const secure = isSec === '1' ? 'TRUE' : 'FALSE';
+    const prefix = httponly === '1' ? '#HttpOnly_' : '';
+    lines.push([prefix + host, flag, ckPath || '/', secure, exp, name, value].join('\t'));
+  }
+  log('info', `Dia cookies export: ${ok}/${total} from ${path.basename(profileDir)}`);
+  const outPath = path.join(os.tmpdir(), `airfetch-dia-cookies-${randomUUID()}.txt`);
+  fs.writeFileSync(outPath, lines.join('\n') + '\n', { mode: 0o600 });
+  return outPath;
+}
+
 function cleanupArcCookieFile(p) {
   if (!p) return;
   try { fs.unlinkSync(p); } catch { /* ok */ }
@@ -721,8 +902,9 @@ function cleanupArcCookieFile(p) {
 // hasn't been touched. Invalidate by stat mtime so the next download
 // after a fresh login picks up the new session jar.
 let arcCookieCache = null; // { profileDir, mtime, path }
+let arcCookieInFlight = null; // { key, promise } — coalesce concurrent exports
 
-function getArcCookiesFile(profileHint) {
+async function getArcCookiesFile(profileHint) {
   const profileDir = pickArcProfileDir(profileHint);
   if (!profileDir) throw new Error('No Arc profile directory found');
   const cookiesDb = path.join(profileDir, 'Cookies');
@@ -737,14 +919,25 @@ function getArcCookiesFile(profileHint) {
     return arcCookieCache.path;
   }
 
-  const fresh = exportArcCookies(profileHint);
-  // Replace the prior cache only after the new export succeeds, so a thrown
-  // error doesn't leave us with no cookies at all. yt-dlp reads the file at
-  // process start, so deleting the old one here doesn't disturb downloads
-  // already in flight.
-  if (arcCookieCache) cleanupArcCookieFile(arcCookieCache.path);
-  arcCookieCache = { profileDir, mtime, path: fresh };
-  return fresh;
+  // Pasting a batch of URLs launches several jobs in the same tick; without
+  // this guard each would start its own ~300-500 ms export of the identical
+  // DB. Share a single in-flight export keyed by (profile, mtime).
+  const key = `${profileDir}@${mtime}`;
+  if (arcCookieInFlight && arcCookieInFlight.key === key) return arcCookieInFlight.promise;
+
+  const promise = (async () => {
+    const fresh = await exportArcCookies(profileHint);
+    // Replace the prior cache only after the new export succeeds, so a thrown
+    // error doesn't leave us with no cookies at all. yt-dlp reads the file at
+    // process start, so deleting the old one here doesn't disturb downloads
+    // already in flight.
+    if (arcCookieCache) cleanupArcCookieFile(arcCookieCache.path);
+    arcCookieCache = { profileDir, mtime, path: fresh };
+    return fresh;
+  })();
+  arcCookieInFlight = { key, promise };
+  try { return await promise; }
+  finally { if (arcCookieInFlight && arcCookieInFlight.key === key) arcCookieInFlight = null; }
 }
 
 function invalidateArcCookieCache() {
@@ -758,7 +951,7 @@ function cleanupOrphanedArcCookieFiles() {
   let entries;
   try { entries = fs.readdirSync(os.tmpdir()); } catch { return; }
   for (const name of entries) {
-    if (!/^airfetch-arc-(cookies-.*\.txt|.*\.db)$/.test(name)) continue;
+    if (!/^airfetch-(arc|dia)-(cookies-.*\.txt|.*\.db)$/.test(name)) continue;
     try { fs.unlinkSync(path.join(os.tmpdir(), name)); } catch { /* ok */ }
   }
 }
@@ -772,12 +965,19 @@ class Manager {
     this.prefs.defaults = { ...DEFAULT_OPTIONS(), ...(this.prefs.defaults || {}) };
     this.history = loadJSON(HISTORY_PATH(), []);
     this.jobs = [];
+    // Monotonic ordering stamp. Bumped on job creation and on every real
+    // status change so the renderer can float the most-recently-changed job
+    // to the top of the list (see setStatus / activeJobs sort).
+    this.jobSeq = 0;
     this.runs = new Map();  // jobId → { child, lastStderr }
     // Probing yt-dlp synchronously here would block the window from painting
     // — `yt-dlp_macos --version` is a PyInstaller bundle that costs 1–3 s to
     // launch. Resolved lazily after the renderer is up via resolveYtdlp().
     this.ytdlpPath = null;
     this.ytdlpVersion = '';
+    // Impersonation families the active binary supports (see
+    // probeImpersonateTargets). Empty until resolveYtdlp() probes it.
+    this.ytdlpImpersonate = new Set();
     this.launchError = null;
     this.upgradeState = { status: 'idle', progress: 0, output: '', lastTag: '' };
     // App-self-update state, driven by electron-updater events.
@@ -805,12 +1005,36 @@ class Manager {
 
   async resolveYtdlp() {
     this.ytdlpPath = locateYtdlp();
-    this.ytdlpVersion = this.ytdlpPath ? await probeVersion(this.ytdlpPath) : '';
+    if (!this.ytdlpPath) {
+      this.ytdlpVersion = '';
+      this.ytdlpImpersonate = new Set();
+      return;
+    }
+    // Probe in parallel — both spawn the slow PyInstaller bundle — and warm the
+    // impersonation cache so the download path normally hits it synchronously.
+    const [version, impersonate] = await Promise.all([
+      probeVersion(this.ytdlpPath),
+      probeImpersonateTargets(this.ytdlpPath),
+    ]);
+    this.ytdlpVersion = version;
+    this.ytdlpImpersonate = impersonate;
+    log('info', `yt-dlp impersonate targets: ${[...impersonate].join(',') || 'none'} (bin=${this.ytdlpPath})`);
   }
 
   ensureOutputDir() {
     const dir = this.prefs.defaults.outputDirectory;
     if (dir) { try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ } }
+  }
+
+  // Pre-export Arc's cookie jar in the background so the first download spawns
+  // instantly instead of paying the one-time ~300-500 ms export on the paste
+  // path. Safe to call repeatedly — getArcCookiesFile is cache- and mtime-aware
+  // and coalesces concurrent calls. No-op unless Arc is the chosen browser.
+  warmArcCookies() {
+    if (this.prefs.cookiesBrowser !== 'arc' || process.platform !== 'darwin') return;
+    getArcCookiesFile(this.prefs.cookiesProfile)
+      .then(() => log('info', 'Arc cookies pre-warmed'))
+      .catch(err => log('info', `Arc cookie warm skipped: ${err.message}`));
   }
 
   snapshot() {
@@ -875,12 +1099,25 @@ class Manager {
     this.ensureOutputDir();
     // If the cap was raised, drain the queue into the new slots immediately.
     if ('maxConcurrentDownloads' in patch) this.dispatchQueue();
+    // Re-warm the Arc cookie cache when the browser/profile selection changes
+    // so the next download still spawns without the export delay.
+    if ('cookiesBrowser' in patch || 'cookiesProfile' in patch) this.warmArcCookies();
     this.broadcast();
   }
 
   setLaunchError(err) {
     this.launchError = err;
     this.broadcast();
+  }
+
+  // Update a job's status and, when it actually changes, stamp it with a
+  // fresh sequence number so the renderer floats it to the top of the list.
+  // No-op on same-status writes (e.g. the AFPROG progress stream re-asserts
+  // 'running' on every tick) so steady downloads don't churn the order.
+  setStatus(job, status) {
+    if (job.status === status) return;
+    job.status = status;
+    job._seq = ++this.jobSeq;
   }
 
   // ── jobs ────────────────────────────────────────────────────────────────
@@ -905,9 +1142,9 @@ class Manager {
     for (let i = this.jobs.length - 1; i >= 0 && slots > 0; i--) {
       const j = this.jobs[i];
       if (j.status !== 'queued') continue;
-      j.status = 'running';
+      this.setStatus(j, 'running');
       j.lastLog = '';
-      this.launchProcess(j, j.options);
+      this.launchProcess(j, j.options).catch(err => log('error', `launch failed: ${err.message}`));
       slots--;
     }
   }
@@ -934,6 +1171,9 @@ class Manager {
       url: cleaned,
       options: opts,
       status: willQueue ? 'queued' : 'running',
+      // Ordering stamp — see Manager.setStatus / the activeJobs sort. New
+      // jobs get the highest seq so a fresh paste lands at the top.
+      _seq: ++this.jobSeq,
       percent: 0,
       eta: '—',
       speed: '—',
@@ -958,33 +1198,66 @@ class Manager {
       completedEntries: [],
     };
     this.jobs.unshift(job);
-    if (!willQueue) this.launchProcess(job, opts);
+    // Fire-and-forget: launchProcess is async (cookie export, impersonate
+    // probe) but the job is already marked 'running' and broadcast below, so
+    // the UI updates instantly while the child spawns on the next tick.
+    if (!willQueue) this.launchProcess(job, opts).catch(err => log('error', `launch failed: ${err.message}`));
     this.broadcast();
     return job.id;
   }
 
-  launchProcess(job, opts) {
-    // Resolve Arc cookies via the module-level cache. Re-exporting per spawn
-    // used to block the main thread for ~300 ms each time, which serialised
-    // batch downloads behind tens of seconds of synchronous decryption. The
-    // cache invalidates when Arc's cookie DB mtime changes, so resumes and
-    // post-login refreshes still see fresh cookies.
+  async launchProcess(job, opts) {
+    // Resolve Arc cookies via the module-level cache. The export runs fully
+    // async now (see getArcCookiesFile), so neither the export nor the await
+    // blocks the main thread — pasting a batch of URLs no longer freezes the
+    // UI. The cache is warmed at startup and on pref changes, so the common
+    // case resolves on the first tick; the cache invalidates when Arc's cookie
+    // DB mtime changes, so resumes and post-login refreshes see fresh cookies.
     if (opts.cookiesFromBrowser === 'arc' && process.platform === 'darwin') {
       try {
-        opts._arcCookiesFile = getArcCookiesFile(opts.cookiesBrowserProfile);
+        opts._arcCookiesFile = await getArcCookiesFile(opts.cookiesBrowserProfile);
       } catch (err) {
         opts._arcCookiesFile = null;
         log('error', `Arc cookies export failed: ${err.message}`);
         job.lastLog = `Arc cookies unavailable: ${err.message}`;
+        this.broadcast();
       }
     }
+    if (opts.cookiesFromBrowser === 'dia' && process.platform === 'darwin') {
+      try {
+        if (opts._diaCookiesFile) cleanupArcCookieFile(opts._diaCookiesFile);
+        opts._diaCookiesFile = await exportDiaCookies(opts.cookiesBrowserProfile);
+      } catch (err) {
+        opts._diaCookiesFile = null;
+        log('error', `Dia cookies export failed: ${err.message}`);
+        job.lastLog = `Dia cookies unavailable: ${err.message}`;
+        this.broadcast();
+      }
+    }
+    // The awaits above (and below) yield to the event loop, so the job may
+    // have been cancelled or paused before its child ever spawned. Bail rather
+    // than spawn an orphan yt-dlp that cancel()/pause() can't see.
+    if (job.status !== 'running' || !this.jobs.includes(job)) return;
+    // Match the impersonation target to the chosen browser, but only when this
+    // binary actually bundles curl_cffi for it — otherwise yt-dlp aborts. The
+    // async probe is cache-backed (warmed by resolveYtdlp), so it normally
+    // resolves on the first tick without spawning anything.
+    const impSupport = await probeImpersonateTargets(this.ytdlpPath);
+    if (job.status !== 'running' || !this.jobs.includes(job)) return;
+    opts._impersonate = chooseImpersonate(opts, impSupport);
     const args = ['--color', 'never', ...buildArguments(opts, [job.url])];
-    log('info', `spawn job=${job.id.slice(0, 8)} args=${args.length}`);
+    log('info', `spawn job=${job.id.slice(0, 8)} args=${args.length} impersonate=${opts._impersonate || 'off'} support=[${[...impSupport].join(',')}]`);
     const env = { ...process.env };
     if (process.platform !== 'win32') {
       const extra = ['/opt/homebrew/bin', '/usr/local/bin'];
       env.PATH = [...extra, ...(env.PATH || '').split(':').filter(Boolean)].join(':');
     }
+    // yt-dlp is a PyInstaller bundle; under a pipe (not a TTY) Python
+    // block-buffers stdout, so the early "[youtube] Extracting URL /
+    // Downloading webpage" lines don't surface until a buffer fills — the row
+    // sits on a static "Preparing…" while the CLI (a TTY) shows them live.
+    // Force unbuffered I/O so that pre-download activity streams immediately.
+    env.PYTHONUNBUFFERED = '1';
     const child = spawn(this.ytdlpPath, args, { env });
     this.runs.set(job.id, { child, lastStderr: '' });
 
@@ -1017,6 +1290,10 @@ class Manager {
       }, 3000);
     }
     if (job) {
+      if (job.options._diaCookiesFile) {
+        cleanupArcCookieFile(job.options._diaCookiesFile);
+        job.options._diaCookiesFile = null;
+      }
       job.status = 'cancelled';
       job.finishedAt = new Date().toISOString();
       job.errorMessage = 'Cancelled by user';
@@ -1031,7 +1308,7 @@ class Manager {
     const job = this.jobs.find(j => j.id === jobId);
     if (!job || job.status === 'paused' || job.status === 'queued' || isTerminal(job.status)) return;
     // Flip status before killing so onExit doesn't mark the job failed.
-    job.status = 'paused';
+    this.setStatus(job, 'paused');
     job.eta = '—';
     job.speed = '—';
     const run = this.runs.get(jobId);
@@ -1062,15 +1339,15 @@ class Manager {
     if (this.runningCount() >= this.concurrencyLimit()) {
       // No free slot — re-queue and let the dispatcher pick it up when
       // another job exits. Otherwise we'd exceed the cap on resume.
-      job.status = 'queued';
+      this.setStatus(job, 'queued');
       job.eta = '—';
       job.speed = '—';
       job.lastLog = 'Queued';
       log('info', `job=${jobId.slice(0, 8)} resume queued (cap reached)`);
     } else {
-      job.status = 'running';
+      this.setStatus(job, 'running');
       log('info', `job=${jobId.slice(0, 8)} resuming from ${job.percent}%`);
-      this.launchProcess(job, job.options);
+      this.launchProcess(job, job.options).catch(err => log('error', `launch failed: ${err.message}`));
     }
     this.broadcast();
   }
@@ -1133,9 +1410,9 @@ class Manager {
         job.downloaded = p[4];
         job.total = p[5];
         if (p[7] && p[7] !== 'NA') job.title = p[7];
-        if (p[0] === 'finished') job.status = 'merging';
-        else if (p[0] === 'error') job.status = 'failed';
-        else job.status = 'running';
+        if (p[0] === 'finished') this.setStatus(job, 'merging');
+        else if (p[0] === 'error') this.setStatus(job, 'failed');
+        else this.setStatus(job, 'running');
       }
     } else if (line.startsWith('[AFMETA]')) {
       const p = line.slice('[AFMETA]'.length).split('\x1f');
@@ -1244,6 +1521,10 @@ class Manager {
       this.broadcast();
       return;
     }
+    if (job.options._diaCookiesFile) {
+      cleanupArcCookieFile(job.options._diaCookiesFile);
+      job.options._diaCookiesFile = null;
+    }
     job.finishedAt = new Date().toISOString();
     if (code === 0) {
       job.status = 'finished';
@@ -1324,6 +1605,10 @@ class Manager {
       });
       this.ytdlpPath = p;
       this.ytdlpVersion = await probeVersion(p);
+      // The new binary sits at the same path as the old one, so drop the stale
+      // cache entry before re-probing its impersonation support.
+      impersonateSupportCache.delete(p);
+      this.ytdlpImpersonate = await probeImpersonateTargets(p);
       this.upgradeState = { status: 'success', progress: 1, output: `Installed ${tag}`, lastTag: tag };
       log('info', `yt-dlp install OK tag=${tag} path=${p}`);
       this.broadcast();
@@ -1742,6 +2027,7 @@ app.whenReady().then(() => {
     await applyStagedUpgrade();
     await manager.resolveYtdlp();
     manager.broadcast();
+    manager.warmArcCookies();
     manager.backgroundUpdateCheck();
     // Cold-start check is non-silent so a friend who launches a stale build
     // gets the system toast immediately. Subsequent periodic checks rely on
@@ -1825,7 +2111,9 @@ ipcMain.handle('fileExists', (_e, { path: p }) => {
   try { return fs.existsSync(p); } catch { return false; }
 });
 ipcMain.handle('buildCommandPreview', (_e, { options }) => {
-  const args = buildArguments(options || manager.prefs.defaults, ['<URL>']);
+  const o = { ...(options || manager.prefs.defaults) };
+  o._impersonate = chooseImpersonate(o, impersonateTargetsSync(manager.ytdlpPath));
+  const args = buildArguments(o, ['<URL>']);
   return ['yt-dlp', ...args].map(a =>
     /[\s"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a
   ).join(' ');

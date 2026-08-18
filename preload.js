@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('airfetch', {
   resetUpgradeState: () => invoke('resetUpgradeState'),
 
   checkAppUpdate: () => invoke('checkAppUpdate'),
+  installAppUpdate: () => invoke('installAppUpdate'),
   openReleasePage: () => invoke('openReleasePage'),
   dismissAppUpdate: () => invoke('dismissAppUpdate'),
 

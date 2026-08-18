@@ -28,7 +28,7 @@ export const RECODE_FORMATS = [
 ];
 
 export const SELECTABLE_BROWSERS = [
-  'safari', 'chrome', 'chromeCanary', 'arc', 'firefox',
+  'safari', 'chrome', 'chromeCanary', 'arc', 'dia', 'firefox',
   'edge', 'brave', 'vivaldi', 'opera', 'chromium',
 ];
 

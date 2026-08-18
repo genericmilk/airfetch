@@ -71,7 +71,7 @@ fi
 
 # Quit the app if it is running so it doesn't rewrite files on exit.
 if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
-  echo "Quitting $APP_NAME…"
+  echo "Quitting ${APP_NAME}…"
   osascript -e "tell application \"$APP_NAME\" to quit" 2>/dev/null || true
   for _ in 1 2 3 4 5; do
     pgrep -x "$APP_NAME" >/dev/null 2>&1 || break

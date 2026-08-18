@@ -275,6 +275,23 @@ textarea { resize: vertical; font-size: 12px; }
   flex-direction: column;
   gap: 10px;
 }
+/* Virtual-scroll scaffold (see RowsList.vue). The spacer reserves the full
+   scroll height; the windowed layer is absolutely positioned and translated
+   to the first rendered row. Vertical padding lives in the spacer math, so
+   the windowed copy only keeps the horizontal gutter. */
+/* flex-shrink: 0 is essential — #page is a flex column, and without it the
+   spacer (whose real rows are absolutely positioned and contribute no
+   intrinsic height) collapses to fit the viewport and the page stops
+   scrolling. */
+.rows-spacer { position: relative; width: 100%; flex-shrink: 0; }
+.rows.rows-windowed {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 0 20px;
+  will-change: transform;
+}
 .rows .section-header {
   display: flex;
   align-items: baseline;
@@ -290,6 +307,10 @@ textarea { resize: vertical; font-size: 12px; }
   align-items: center;
   gap: 16px;
   padding: 14px;
+  /* Fixed height (72px thumb + 14px*2 padding + 1px*2 border) keeps every row
+     a uniform 102px, which the virtual scroller in RowsList.vue depends on to
+     map scroll offset → row index. box-sizing: border-box is global. */
+  height: 102px;
   border-radius: var(--row-radius);
   background: var(--bg-2);
   border: 1px solid var(--border);

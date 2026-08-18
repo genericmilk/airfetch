@@ -4,19 +4,30 @@ import { state, api } from '../../store.js';
 import appIcon from '../../assets/app-icon.png';
 
 const upd = computed(() => state.appUpdate || {});
-const checking = computed(() => upd.value.status === 'checking');
-const available = computed(() => upd.value.status === 'available');
-const upToDate = computed(() => upd.value.status === 'up-to-date');
-const errored = computed(() => upd.value.status === 'error');
+const status = computed(() => upd.value.status);
+const checking = computed(() => status.value === 'checking');
+const downloading = computed(() => status.value === 'downloading');
+const downloaded = computed(() => status.value === 'downloaded');
+const upToDate = computed(() => status.value === 'up-to-date');
+const errored = computed(() => status.value === 'error');
+const busy = computed(() => checking.value || downloading.value);
+
+const percent = computed(() => Math.round(upd.value.progress?.percent || 0));
 
 const statusLabel = computed(() => {
   if (checking.value) return 'Checking…';
-  if (available.value) return `New version v${upd.value.latestVersion} available`;
+  if (downloading.value) return `Downloading v${upd.value.latestVersion}… ${percent.value}%`;
+  if (downloaded.value) return `v${upd.value.latestVersion} downloaded — restart to install`;
   if (upToDate.value) return `You're on the latest version`;
-  if (errored.value) return `Couldn't check: ${upd.value.error}`;
+  if (errored.value) return `Couldn't update: ${upd.value.error}`;
   return '';
 });
 
+const checkLabel = computed(() => {
+  if (checking.value) return 'Checking…';
+  if (downloading.value) return 'Downloading…';
+  return 'Check for updates';
+});
 </script>
 
 <template>
@@ -31,16 +42,19 @@ const statusLabel = computed(() => {
       <div class="kv"><span>Platform</span><code>{{ state.platform }}</code></div>
 
       <div class="update-row">
-        <button :disabled="checking" @click="api.checkAppUpdate()">
-          {{ checking ? 'Checking…' : 'Check for updates' }}
+        <button :disabled="busy" @click="api.checkAppUpdate()">
+          {{ checkLabel }}
         </button>
-        <button v-if="available" class="primary" @click="api.openReleasePage()">
-          Download v{{ upd.latestVersion }}
+        <button v-if="downloaded" class="primary" @click="api.installAppUpdate()">
+          Restart and install v{{ upd.latestVersion }}
         </button>
         <span
           v-if="statusLabel"
           class="update-status"
-          :class="{ 'is-available': available, 'is-error': errored }"
+          :class="{
+            'is-available': downloading || downloaded,
+            'is-error': errored,
+          }"
         >{{ statusLabel }}</span>
       </div>
 

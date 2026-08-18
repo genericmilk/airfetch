@@ -131,7 +131,10 @@ export const activeJobs = computed(() => {
   const mode = state.prefs?.defaults?.mode;
   return (state.jobs || []).filter(j =>
     !isTerminal(j.status) && (!mode || j.options?.mode === mode)
-  );
+  // `_seq` (set in main on creation and bumped on every status change) floats
+  // the most-recently-changed job to the top. Sort a copy so we don't mutate
+  // the reactive source array. Slice+sort over the small active set is cheap.
+  ).sort((a, b) => (b._seq || 0) - (a._seq || 0));
 });
 
 export const filteredHistory = computed(() => {
