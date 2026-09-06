@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, dialog, clipboard, nativeImage, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, clipboard, nativeImage, nativeTheme, Notification } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -240,7 +240,7 @@ function buildArguments(opts, urls) {
     args.push('--cookies', opts._arcCookiesFile);
   } else if (opts.cookiesFromBrowser === 'dia' && opts._diaCookiesFile) {
     args.push('--cookies', opts._diaCookiesFile);
-  } else if (browser && browser.ytdlp) {
+  } else if (browser && browser.ytdlp && !opts._skipBrowserCookies) {
     let spec = browser.ytdlp;
     let skip = false;
     const profile = (opts.cookiesBrowserProfile || '').trim();
@@ -357,7 +357,7 @@ function locateYtdlp() {
 function probeVersion(binPath) {
   return new Promise((resolve) => {
     try {
-      const child = spawn(binPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      const child = spawn(binPath, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000 });
       let out = '';
       child.stdout.on('data', d => { out += d.toString(); });
       child.on('error', () => resolve(''));
@@ -405,7 +405,7 @@ function probeImpersonateTargets(binPath) {
     };
     try {
       const child = spawn(binPath, ['--list-impersonate-targets'],
-        { stdio: ['ignore', 'pipe', 'ignore'] });
+        { stdio: ['ignore', 'pipe', 'ignore'], timeout: 15000 });
       let out = '';
       child.stdout.on('data', d => { out += d.toString(); });
       child.on('error', () => finish(new Set(), false));
@@ -611,6 +611,45 @@ async function stageBackgroundUpgrade(currentVersion) {
   }
   log('info', `yt-dlp updater: staged ${tag} at ${staged}`);
   return tag;
+}
+
+// Check by opening the file: existsSync hides macOS privacy denials as a
+// missing file. Never read or expose cookie contents in this status check.
+async function safariCookieAccess(profile = '') {
+  if (process.platform !== 'darwin') {
+    return { status: 'unsupported', message: 'Safari cookies are available on macOS.' };
+  }
+  const custom = profile.trim();
+  const candidates = custom
+    ? [custom.replace(/^~(?=\/)/, os.homedir())]
+    : [
+      path.join(os.homedir(), 'Library/Cookies/Cookies.binarycookies'),
+      path.join(os.homedir(), 'Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies'),
+    ];
+  let denied = false;
+  for (let candidate of candidates) {
+    let handle;
+    try {
+      // Accept previously saved directory selections as well as files.
+      if ((await fsp.stat(candidate)).isDirectory()) candidate = path.join(candidate, 'Cookies.binarycookies');
+      handle = await fsp.open(candidate, 'r');
+      return { status: 'ready', path: candidate, message: 'Safari is connected.' };
+    } catch (err) {
+      if (err.code === 'EPERM' || err.code === 'EACCES') denied = true;
+      else if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') {
+        return { status: 'error', message: 'Safari cookies could not be opened. Choose another cookies file or browser.' };
+      }
+    } finally {
+      if (handle) await handle.close();
+    }
+  }
+  if (denied) {
+    const host = app.isPackaged ? 'Airfetch' : 'Electron (the Airfetch development app)';
+    return { status: 'denied', message: `Allow ${host} in System Settings → Privacy & Security → Full Disk Access, then quit and reopen Airfetch to use Safari sign-ins.` };
+  }
+  return { status: 'missing', message: custom
+    ? 'Safari cookies were not found at this path. Choose a Cookies.binarycookies file or clear the path to use the default.'
+    : 'No Safari cookies were found. Open Safari and sign in to the video site first.' };
 }
 
 // ─────────────────────────────────────────────────────── arc cookies ──────
@@ -1005,6 +1044,9 @@ class Manager {
 
   async resolveYtdlp() {
     this.ytdlpPath = locateYtdlp();
+    // Downloads can start as soon as the executable is found. Optional
+    // version/impersonation probes must not keep the paste button disabled.
+    this.broadcast();
     if (!this.ytdlpPath) {
       this.ytdlpVersion = '';
       this.ytdlpImpersonate = new Set();
@@ -1207,6 +1249,15 @@ class Manager {
   }
 
   async launchProcess(job, opts) {
+    if (opts.cookiesFromBrowser === 'safari') {
+      const access = await safariCookieAccess(opts.cookiesBrowserProfile);
+      if (job.status !== 'running' || !this.jobs.includes(job)) return;
+      opts._skipBrowserCookies = access.status !== 'ready';
+      if (access.path) opts.cookiesBrowserProfile = access.path;
+      if (opts._skipBrowserCookies) {
+        this.setLaunchError(`${access.message} Public videos can still download.`);
+      }
+    }
     // Resolve Arc cookies via the module-level cache. The export runs fully
     // async now (see getArcCookiesFile), so neither the export nor the await
     // blocks the main thread — pasting a batch of URLs no longer freezes the
@@ -1883,7 +1934,6 @@ const BENIGN_NOISE_PATTERNS = [
   /failed to decrypt cookie/i,
   /UTF-8 decoding failed/i,
   /Possibly the key is wrong/i,
-  /could not find .* cookies database/i,
   /Deleting existing file/i,
 ];
 function isBenignYtDlpNoise(line) {
@@ -1971,7 +2021,7 @@ function createWindow() {
     // On macOS, use a translucent window material so whatever is behind
     // Airfetch bleeds through with the standard system blur. Elsewhere,
     // fall back to a flat dark chrome.
-    backgroundColor: isMac ? '#00000000' : '#111113',
+    backgroundColor: isMac ? '#00000000' : (nativeTheme.shouldUseDarkColors ? '#18181b' : '#f5f5f7'),
     vibrancy: isMac ? 'under-window' : undefined,
     visualEffectState: isMac ? 'active' : undefined,
     webPreferences: {
@@ -1982,6 +2032,13 @@ function createWindow() {
       scrollBounce: true,
     },
   });
+  const updateAppearance = () => {
+    if (!isMac && !win.isDestroyed()) {
+      win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#18181b' : '#f5f5f7');
+    }
+  };
+  nativeTheme.on('updated', updateAppearance);
+  win.on('closed', () => nativeTheme.removeListener('updated', updateAppearance));
   // `trafficLightPosition` is only applied at construction; re-apply on load
   // so window reloads and macOS theme changes don't knock it back to default.
   if (isMac && typeof win.setWindowButtonPosition === 'function') {
@@ -2105,6 +2162,10 @@ ipcMain.handle('chooseFile', async (_e, { filters } = {}) => {
   return res.canceled ? null : res.filePaths[0];
 });
 ipcMain.handle('readClipboard', () => clipboard.readText() || '');
+ipcMain.handle('safariCookieAccess', (_e, { profile } = {}) => safariCookieAccess(profile));
+ipcMain.handle('openFullDiskAccess', () => {
+  if (process.platform === 'darwin') return shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles');
+});
 ipcMain.handle('writeClipboard', (_e, { text }) => clipboard.writeText(text || ''));
 ipcMain.handle('fileExists', (_e, { path: p }) => {
   if (!p) return false;

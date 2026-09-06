@@ -9,6 +9,9 @@ import { state, api } from '../store.js';
     <span class="inline-icon warn"><Icon name="warn" /></span>
     <div class="error-body">
       <div>{{ state.launchError }}</div>
+      <button v-if="state.launchError.includes('Full Disk Access')" class="small" @click="api.openFullDiskAccess()">
+        Open System Settings…
+      </button>
     </div>
     <IconBtn icon="x" small plain @click="api.dismissLaunchError()" />
   </div>

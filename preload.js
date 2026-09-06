@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld('airfetch', {
   chooseFile: (filters) => invoke('chooseFile', { filters }),
 
   readClipboard: () => invoke('readClipboard'),
+  safariCookieAccess: (profile) => invoke('safariCookieAccess', { profile }),
+  openFullDiskAccess: () => invoke('openFullDiskAccess'),
   writeClipboard: (text) => invoke('writeClipboard', { text }),
   fileExists: (p) => invoke('fileExists', { path: p }),
   buildCommandPreview: (options) => invoke('buildCommandPreview', { options }),

@@ -1,5 +1,6 @@
 <script setup>
 import SettingsRow from './SettingsRow.vue';
+import SafariAccess from '../SafariAccess.vue';
 import { state, ui, api } from '../../store.js';
 import { bindPref, bindDefault } from '../../bindings.js';
 import { SELECTABLE_BROWSERS } from '../../constants.js';
@@ -9,7 +10,9 @@ const cookiesProfile = bindPref('cookiesProfile');
 const cookiesFile = bindDefault('cookiesFile');
 
 async function pickProfile() {
-  const p = await api.chooseFolder();
+  const p = cookiesBrowser.value === 'safari'
+    ? await api.chooseFile([{ name: 'Safari cookies', extensions: ['binarycookies'] }])
+    : await api.chooseFolder();
   if (p) api.setPrefs({ cookiesProfile: p });
 }
 async function pickFile() {
@@ -29,8 +32,7 @@ const browserLabel = id => state.browsers.find(b => b.id === id)?.label || id;
 <template>
   <section>
     <p class="hint">
-      Airfetch always sends cookies so logged-in sites work. Pick once here — every browser
-      goes through the Downloader Engine's <code>--cookies-from-browser</code>.
+      Choose the browser you're signed in with to download videos that require an account.
     </p>
     <SettingsRow label="Browser">
       <select v-model="cookiesBrowser">
@@ -39,10 +41,11 @@ const browserLabel = id => state.browsers.find(b => b.id === id)?.label || id;
         </option>
       </select>
     </SettingsRow>
-    <SettingsRow label="Profile">
-      <input v-model="cookiesProfile" type="text" placeholder="Profile name or full path" />
+    <SettingsRow :label="cookiesBrowser === 'safari' ? 'Cookies path' : 'Profile'">
+      <input v-model="cookiesProfile" type="text" :placeholder="cookiesBrowser === 'safari' ? 'Default Safari cookies' : 'Profile name or full path'" />
       <button @click="pickProfile">Choose…</button>
     </SettingsRow>
+    <SafariAccess v-if="cookiesBrowser === 'safari'" :profile="cookiesProfile" />
     <SettingsRow>
       <button @click="rerunOnboarding">Re-run onboarding…</button>
     </SettingsRow>

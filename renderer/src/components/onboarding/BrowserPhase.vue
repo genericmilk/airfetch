@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import BrowserGrid from './BrowserGrid.vue';
+import SafariAccess from '../SafariAccess.vue';
 import { state, ui, api } from '../../store.js';
 import appIcon from '../../assets/app-icon.png';
 
@@ -27,6 +28,7 @@ function finish() {
       <p>Pick the browser you're signed in with. Airfetch uses its cookies so logged-in videos download without friction.</p>
     </div>
     <BrowserGrid />
+    <SafariAccess v-if="ui.onboardingSelection === 'safari'" :profile="ui.onboardingCustomPath" />
     <footer class="sheet-footer">
       <div class="footer-status">{{ selectedLabel }}</div>
       <button class="primary" :disabled="!ui.onboardingSelection" @click="finish">

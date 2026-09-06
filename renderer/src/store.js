@@ -70,11 +70,15 @@ export const ui = reactive({
 });
 
 export async function bootstrap() {
-  applyState(await api.getState());
   // Block-bodied callback so the return value is undefined; an expression
   // body would return the reactive proxy, which Electron's contextBridge
   // can't clone back to the preload context.
-  api.onState(s => { applyState(s); });
+  // Subscribe before requesting the snapshot so readiness updates cannot
+  // land in the gap between the initial request and the listener.
+  let receivedState = false;
+  api.onState(s => { receivedState = true; applyState(s); });
+  const initial = await api.getState();
+  if (!receivedState) applyState(initial);
 }
 
 // Merge a fresh snapshot from main into the reactive store WITHOUT
