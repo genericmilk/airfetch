@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <path id="glyph" fill-rule="evenodd" d="M 1603.5 343.804 C 1743.63 343.556 1870.85 385.328 1978.6 476.4 C 2075.82 558.566 2145.81 677.1 2164.85 803.501 C 2167.33 819.957 2168.85 836.544 2171.34 853 C 2172.29 859.301 2173.52 866.266 2176.53 871.962 C 2183.76 885.641 2195.9 887.161 2210 887.788 C 2238.82 889.069 2267.69 888.594 2296.5 890.086 C 2296.51 890.087 2298.99 890.231 2299 890.231 C 2382.71 895.834 2463.57 914.931 2539.51 950.948 C 2636.42 996.906 2722.56 1075.15 2775.24 1168.92 C 2837.34 1279.46 2853.55 1366.77 2853.37 1491.5 C 2853.27 1559.47 2854.23 1627.54 2853.18 1695.5 C 2851.43 1809.06 2818.31 1905.34 2747.54 1995.12 C 2716.19 2034.89 2677.46 2068.46 2635.38 2096.62 C 2635.37 2096.63 2633.79 2097.67 2633.79 2097.67 C 2549.32 2152.92 2460 2172.54 2360.5 2174.01 C 2350.5 2174.16 2340.5 2174.17 2330.5 2174.16 C 1846.83 2173.97 1363.17 2174.04 879.5 2174.21 C 833.379 2174.23 795.84 2173.43 750.499 2166.2 C 612.073 2144.12 489.614 2053.53 421.931 1931.53 C 378.017 1852.38 359.198 1771.8 357.902 1681.5 C 357.622 1662 357.452 1642.5 357.456 1623 C 357.469 1557.02 356.841 1490.97 357.88 1425 C 358.147 1408.08 359.331 1391.34 360.843 1374.5 C 368.247 1292.04 397.891 1210.24 446.516 1143.05 C 536.686 1018.45 676.869 951.203 829 946.154 C 857.32 945.215 885.681 946.589 914.001 945.635 C 916.502 945.551 919.006 945.389 921.5 945.179 C 939.924 943.625 954.286 930.119 957.601 912 C 960.697 895.079 961.577 877.553 964.081 860.5 C 997.741 631.354 1165.68 447.782 1384 376.854 C 1454.66 353.898 1529.21 343.935 1603.5 343.804 z M 1388.79 1387.87 C 1389.82 1372.87 1390.31 1358.05 1390.34 1343 C 1390.67 1190.67 1390.33 1038.33 1390.35 886 C 1390.35 836.021 1389.59 785.97 1390.45 736.001 C 1390.77 717.659 1391.16 702.167 1403.9 687.94 C 1422.53 667.124 1437.85 665.872 1464.5 665.476 C 1488.66 665.117 1512.84 665.345 1537 665.417 C 1606.15 665.621 1675.36 664.609 1744.5 665.526 C 1763.17 665.773 1777.87 664.865 1793.57 675.831 C 1818.5 693.252 1818.41 710.581 1818.9 739 C 1819.11 750.665 1819.26 762.333 1819.29 774 C 1819.56 870.829 1819.02 967.668 1819.22 1064.5 C 1819.41 1160.65 1818.27 1256.86 1819.47 1353 C 1819.6 1363.58 1820.05 1374.18 1821.63 1384.65 C 1828.07 1385.19 1834.54 1385.68 1841 1385.85 C 1888.09 1387.06 1935.39 1386.06 1982.5 1386.04 C 2025.3 1386.01 2068.2 1385.37 2111 1386.14 C 2131.38 1386.51 2143.01 1388.24 2156.4 1404.64 C 2183.79 1438.21 2166.32 1465.17 2139.87 1491.87 C 2139.86 1491.88 2136.18 1495.55 2136.18 1495.56 C 2109.38 1522.1 2082.43 1548.51 2055.46 1574.87 C 1951.77 1676.19 1849.07 1778.51 1745.47 1879.91 C 1720.91 1903.95 1697.07 1928.8 1672.29 1952.59 C 1658.46 1965.87 1643.29 1978.53 1624.38 1983.54 C 1587.02 1993.42 1560.92 1976.1 1534.76 1951.26 C 1511.53 1929.21 1489.26 1906.05 1466.43 1883.57 C 1352.96 1771.86 1239.55 1660.05 1125.54 1548.89 C 1106.53 1530.35 1087.08 1512.14 1068.41 1493.27 C 1060.71 1485.5 1052.89 1477.34 1047.21 1467.92 C 1036.78 1450.64 1038.37 1427.31 1050.7 1411.39 C 1064.9 1393.05 1076.72 1389.89 1099 1389.45 C 1099.01 1389.45 1102.49 1389.41 1102.5 1389.41 C 1180.98 1388.65 1259.51 1389.43 1338 1389.32 C 1355.61 1389.29 1371.41 1388.9 1388.79 1387.87 z"/>
+    <clipPath id="glyphClip"><use href="#glyph" transform="translate(126.18 221.48) scale(0.24038)"/></clipPath>
+    <clipPath id="tileClip"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <linearGradient id="tileShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#7A0035" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="glassFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.99"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.82"/>
+    </linearGradient>
+    <linearGradient id="rimLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="0.35" stop-color="#FFFFFF" stop-opacity="0.15"/>
+      <stop offset="0.75" stop-color="#FFFFFF" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.7"/>
+    </linearGradient>
+    <linearGradient id="depth" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.5" stop-color="#FF006E" stop-opacity="0"/>
+      <stop offset="1" stop-color="#FF006E" stop-opacity="0.16"/>
+    </linearGradient>
+    <radialGradient id="spec" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="16"/></filter>
+    <filter id="tileShadow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="14"/></filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>
+  </defs>
+
+  <!-- tile -->
+  <rect x="100" y="112" width="824" height="824" rx="185" fill="#000000" opacity="0.28" filter="url(#tileShadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#FF006E"/>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tileShade)"/>
+
+  <g clip-path="url(#tileClip)">
+    <!-- glass glyph: shadow, body, depth, specular, rim -->
+    <use href="#glyph" transform="translate(0 18) translate(126.18 221.48) scale(0.24038)" fill="#6E0030" opacity="0.38" filter="url(#shadow)"/>
+    <use href="#glyph" transform="translate(126.18 221.48) scale(0.24038)" fill="url(#glassFill)"/>
+    <g clip-path="url(#glyphClip)">
+      <use href="#glyph" transform="translate(126.18 221.48) scale(0.24038)" fill="url(#depth)"/>
+      <ellipse cx="400" cy="413.9" rx="200" ry="95" fill="url(#spec)" opacity="0.7" filter="url(#soft)"/>
+      <use href="#glyph" transform="translate(126.18 221.48) scale(0.24038)" fill="none" stroke="url(#rimLight)" stroke-width="58.2"/>
+    </g>
+    <use href="#glyph" transform="translate(126.18 221.48) scale(0.24038)" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="5.0"/>
+  </g>
+</svg>
