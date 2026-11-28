@@ -1,8 +1,8 @@
 //! Small custom widgets matching the Electron build's controls.
 
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetText,
-    pos2, vec2,
+    Color32, CornerRadius, CursorIcon, FontId, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetText, pos2,
+    vec2,
 };
 
 use super::icons;
@@ -58,11 +58,6 @@ pub enum BtnKind {
     Primary,
 }
 
-/// `button` / `button.primary`.
-pub fn button(ui: &mut Ui, p: &Palette, label: &str, kind: BtnKind, enabled: bool) -> Response {
-    button_sized(ui, p, label, kind, enabled, 13.0)
-}
-
 pub fn button_sized(ui: &mut Ui, p: &Palette, label: &str, kind: BtnKind, enabled: bool, size: f32) -> Response {
     let font = if kind == BtnKind::Primary { semibold_size(size) } else { FontId::proportional(size) };
     let text_color = match (kind, enabled) {
@@ -106,58 +101,6 @@ pub fn button_sized(ui: &mut Ui, p: &Palette, label: &str, kind: BtnKind, enable
     if enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp }
 }
 
-/// `.segmented` with icon-only options. Returns the clicked value.
-pub fn segmented<'a>(ui: &mut Ui, p: &Palette, value: &str, options: &[(&'a str, &str, &str)], small: bool) -> Option<&'a str> {
-    let pad = if small { vec2(8.0, 3.0) } else { vec2(10.0, 4.0) };
-    let btn = vec2(16.0 + pad.x * 2.0, 16.0 + pad.y * 2.0);
-    let total = vec2(btn.x * options.len() as f32 + 2.0 * (options.len() as f32 - 1.0) + 4.0, btn.y + 4.0);
-    let (rect, _) = ui.allocate_exact_size(total, Sense::hover());
-    ui.painter().rect_filled(rect, 8.0, p.bg3);
-    let mut clicked = None;
-    for (i, (val, label, icon)) in options.iter().enumerate() {
-        let min = rect.min + vec2(2.0 + i as f32 * (btn.x + 2.0), 2.0);
-        let r = Rect::from_min_size(min, btn);
-        let resp = ui.interact(r, ui.scope_id().with(("seg", *val)), Sense::click()).on_hover_text(*label);
-        let active = *val == value;
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, active, *label));
-        let fill = if active {
-            p.selected
-        } else if resp.hovered() {
-            p.subtle_hover
-        } else {
-            Color32::TRANSPARENT
-        };
-        ui.painter().rect_filled(r, 6.0, fill);
-        let color = if active || resp.hovered() { p.text } else { p.text_dim };
-        icons::paint(ui, icon, Rect::from_center_size(r.center(), Vec2::splat(16.0)), color);
-        if resp.clicked() {
-            clicked = Some(*val);
-        }
-    }
-    clicked
-}
-
-/// A checkbox row (`Toggle.vue`). Returns the new value when clicked.
-pub fn toggle(ui: &mut Ui, p: &Palette, value: bool, label: &str) -> Option<bool> {
-    let font = FontId::proportional(13.0);
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font, p.text);
-    let size = vec2(16.0 + 8.0 + galley.size().x, 22.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, value, label));
-    let box_rect = Rect::from_min_size(pos2(rect.min.x, rect.center().y - 8.0), Vec2::splat(16.0));
-    let (fill, stroke) = if value {
-        (p.accent, Stroke::NONE)
-    } else {
-        (if resp.hovered() { p.hover } else { p.bg3 }, Stroke::new(1.0, p.border_strong))
-    };
-    ui.painter().rect(box_rect, 4.0, fill, stroke, StrokeKind::Inside);
-    if value {
-        icons::paint_stroke(ui, "check", box_rect.shrink(2.0), Color32::WHITE, 3.0);
-    }
-    ui.painter().galley(pos2(box_rect.max.x + 8.0, rect.center().y - galley.size().y / 2.0), galley, p.text);
-    resp.clicked().then_some(!value)
-}
-
 /// `.badge.<status>`: uppercase pill.
 pub fn badge(ui: &mut Ui, status: &str) {
     let text = status_label(status).to_uppercase();
@@ -166,41 +109,6 @@ pub fn badge(ui: &mut Ui, status: &str) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(255), badge_color(status));
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
-}
-
-/// A `.row` in settings: dim 130 px label, then the controls.
-pub fn settings_row(ui: &mut Ui, p: &Palette, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.set_min_height(30.0);
-        let (rect, _) = ui.allocate_exact_size(vec2(130.0, 20.0), Sense::hover());
-        if !label.is_empty() {
-            ui.painter().text(rect.left_center(), Align2::LEFT_CENTER, label, FontId::proportional(12.0), p.text_dim);
-        }
-        add(ui);
-    });
-    ui.add_space(4.0);
-}
-
-/// `.settings-body h3`: small uppercase section title.
-pub fn section_title(ui: &mut Ui, p: &Palette, text: &str, first: bool) {
-    if !first {
-        ui.add_space(14.0);
-    }
-    ui.label(RichText::new(text.to_uppercase()).font(semibold_size(12.0)).color(p.text_dim).extra_letter_spacing(0.6));
-    ui.add_space(2.0);
-}
-
-/// `.row > code`: a read-only path box.
-pub fn code_box(ui: &mut Ui, p: &Palette, text: &str, width: f32) {
-    let frame = egui::Frame::new().fill(p.bg3).corner_radius(6.0).inner_margin(egui::Margin::symmetric(8, 4));
-    frame.show(ui, |ui| {
-        ui.set_width(width);
-        ui.add(egui::Label::new(RichText::new(text).monospace().size(11.0).color(p.text)).truncate());
-    });
-}
-
-pub fn hint(ui: &mut Ui, p: &Palette, text: impl Into<String>) {
-    ui.label(RichText::new(text.into()).size(12.0).color(p.text_dim));
 }
 
 /// Single-line text input in the app's style.
@@ -237,4 +145,228 @@ pub fn spinner(ui: &mut Ui, p: &Palette) {
         .collect();
     ui.painter().add(egui::Shape::line(pts, Stroke::new(3.0, p.accent)));
     ui.ctx().request_repaint();
+}
+
+// ───────────────────────────────────────── redesign widgets ─────
+
+/// A macOS-style on/off switch. Returns the new value when clicked.
+pub fn switch(ui: &mut Ui, p: &Palette, on: bool, label: &str) -> Option<bool> {
+    let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, on, label));
+    let t = ui.ctx().animate_bool_with_time(resp.id, on, 0.12);
+    let off_fill = if resp.hovered() { p.hover } else { p.border_strong };
+    let fill = lerp_color(off_fill, p.accent, t);
+    ui.painter().rect_filled(rect, CornerRadius::same(255), fill);
+    let x = egui::lerp(rect.left() + 10.0..=rect.right() - 10.0, t);
+    ui.painter().circle_filled(pos2(x, rect.center().y + 0.5), 8.5, Color32::from_black_alpha(40));
+    ui.painter().circle_filled(pos2(x, rect.center().y), 8.0, Color32::WHITE);
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+    resp.clicked().then_some(!on)
+}
+
+fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgba_premultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
+}
+
+/// A button with an optional leading icon. `height` 28 for toolbars, 32
+/// for sheet footers.
+pub fn pill_button(
+    ui: &mut Ui,
+    p: &Palette,
+    icon: Option<&str>,
+    label: &str,
+    kind: BtnKind,
+    enabled: bool,
+    height: f32,
+) -> Response {
+    let font = if kind == BtnKind::Primary { semibold_size(13.0) } else { FontId::proportional(13.0) };
+    let text_color = match (kind, enabled) {
+        (BtnKind::Primary, true) => Color32::WHITE,
+        (BtnKind::Primary, false) => p.primary_disabled_text,
+        (BtnKind::Normal, true) => p.text,
+        (BtnKind::Normal, false) => p.text_quiet,
+    };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, text_color);
+    let icon_w = if icon.is_some() { 14.0 + 6.0 } else { 0.0 };
+    let pad = if height >= 32.0 { 16.0 } else { 12.0 };
+    let size = vec2(pad * 2.0 + icon_w + galley.size().x, height);
+    let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    let (hovered, down) = (enabled && resp.hovered(), enabled && resp.is_pointer_button_down_on());
+    let (fill, stroke) = match kind {
+        BtnKind::Primary => (
+            if !enabled {
+                p.primary_disabled
+            } else if hovered || down {
+                p.primary_hover
+            } else {
+                p.accent
+            },
+            Stroke::NONE,
+        ),
+        BtnKind::Normal => (
+            if down {
+                p.pressed
+            } else if hovered {
+                p.hover
+            } else {
+                p.bg3
+            },
+            Stroke::new(1.0, p.border),
+        ),
+    };
+    ui.painter().rect(rect, 8.0, fill, stroke, StrokeKind::Inside);
+    let mut x = rect.left() + pad;
+    if let Some(icon) = icon {
+        icons::paint_stroke(ui, icon, Rect::from_min_size(pos2(x, rect.center().y - 7.0), Vec2::splat(14.0)), text_color, 2.2);
+        x += icon_w;
+    }
+    ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, text_color);
+    if enabled { resp.on_hover_cursor(CursorIcon::PointingHand) } else { resp }
+}
+
+/// Segmented control with icon + label per option. Returns the clicked value.
+pub fn segmented_labeled<'a>(ui: &mut Ui, p: &Palette, value: &str, options: &[(&'a str, &str, &str)]) -> Option<&'a str> {
+    let font = FontId::proportional(12.5);
+    let widths: Vec<f32> = options
+        .iter()
+        .map(|(_, label, _)| {
+            12.0 + 14.0 + 6.0 + ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.text).size().x + 12.0
+        })
+        .collect();
+    let total = vec2(widths.iter().sum::<f32>() + 2.0 * (options.len() as f32 - 1.0) + 4.0, 28.0);
+    let (rect, _) = ui.allocate_exact_size(total, Sense::hover());
+    ui.painter().rect_filled(rect, 8.0, p.bg3);
+    let mut x = rect.left() + 2.0;
+    let mut clicked = None;
+    for ((val, label, icon), w) in options.iter().zip(widths) {
+        let r = Rect::from_min_size(pos2(x, rect.top() + 2.0), vec2(w, 24.0));
+        x += w + 2.0;
+        let resp = ui.interact(r, ui.scope_id().with(("segl", *val)), Sense::click());
+        let active = *val == value;
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, active, *label));
+        let fill = if active {
+            p.selected
+        } else if resp.hovered() {
+            p.subtle_hover
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(r, 6.0, fill);
+        let color = if active || resp.hovered() { p.text } else { p.text_dim };
+        icons::paint(ui, icon, Rect::from_min_size(pos2(r.left() + 12.0, r.center().y - 7.0), Vec2::splat(14.0)), color);
+        let g = ui.painter().layout_no_wrap(label.to_string(), font.clone(), color);
+        ui.painter().galley(pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, color);
+        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            clicked = Some(*val);
+        }
+    }
+    clicked
+}
+
+/// Large title + one-line description at the top of a settings page.
+pub fn page_header(ui: &mut Ui, p: &Palette, title: &str, subtitle: &str) {
+    ui.label(RichText::new(title).font(FontId::new(20.0, super::theme::bold())).color(p.text));
+    ui.add_space(2.0);
+    ui.label(RichText::new(subtitle).size(12.5).color(p.text_dim));
+    ui.add_space(14.0);
+}
+
+/// Small caption above a group ("VIDEO", "AUDIO"…).
+pub fn group_title(ui: &mut Ui, p: &Palette, text: &str) {
+    ui.add_space(4.0);
+    ui.label(RichText::new(text).font(semibold_size(12.0)).color(p.text_dim));
+    ui.add_space(2.0);
+}
+
+/// A System-Settings-style group: rows on a rounded panel, hairlines between.
+pub struct Group<'p> {
+    p: &'p Palette,
+    rows: usize,
+}
+
+pub fn group(ui: &mut Ui, p: &Palette, add: impl FnOnce(&mut Ui, &mut Group<'_>)) {
+    egui::Frame::new().fill(p.bg2).stroke(Stroke::new(1.0, p.border)).corner_radius(10.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut g = Group { p, rows: 0 };
+        add(ui, &mut g);
+    });
+    ui.add_space(14.0);
+}
+
+impl Group<'_> {
+    fn separator(&mut self, ui: &mut Ui) {
+        if self.rows > 0 {
+            let r = ui.available_rect_before_wrap();
+            ui.painter().hline(r.left() + 14.0..=r.right() - 14.0, r.top(), Stroke::new(1.0, self.p.border));
+        }
+        self.rows += 1;
+    }
+
+    /// Label (and optional caption) on the left, `control` right-aligned.
+    pub fn row(&mut self, ui: &mut Ui, label: &str, caption: Option<&str>, control: impl FnOnce(&mut Ui)) {
+        self.separator(ui);
+        let p = self.p;
+        let width = ui.available_width();
+        let pad = vec2(14.0, 10.0);
+        let right_w = (width * 0.48).min(280.0);
+        let text_w = width - right_w - pad.x * 2.0 - 12.0;
+        let wrap = |text: &str, font: FontId, color: Color32| {
+            let mut job = egui::text::LayoutJob::single_section(text.to_string(), egui::TextFormat::simple(font, color));
+            job.wrap.max_width = text_w.max(40.0);
+            ui.painter().layout_job(job)
+        };
+        let lg = wrap(label, FontId::proportional(13.0), p.text);
+        let cg = caption.map(|c| wrap(c, FontId::proportional(11.5), p.text_dim));
+        let text_h = lg.size().y + cg.as_ref().map(|g| g.size().y + 2.0).unwrap_or(0.0);
+        let h = text_h.max(28.0) + pad.y * 2.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
+        let mut y = rect.center().y - text_h / 2.0;
+        let lh = lg.size().y;
+        ui.painter().galley(pos2(rect.left() + pad.x, y), lg, p.text);
+        y += lh + 2.0;
+        if let Some(cg) = cg {
+            ui.painter().galley(pos2(rect.left() + pad.x, y), cg, p.text_dim);
+        }
+        let ctrl =
+            Rect::from_min_max(pos2(rect.right() - pad.x - right_w, rect.top()), pos2(rect.right() - pad.x, rect.bottom()));
+        let mut child =
+            ui.new_child(egui::UiBuilder::new().max_rect(ctrl).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        child.spacing_mut().item_spacing.x = 8.0;
+        control(&mut child);
+    }
+
+    /// A full-width row for custom content.
+    pub fn full(&mut self, ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+        self.separator(ui);
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            add(ui);
+        });
+    }
+}
+
+/// `~/Downloads/Airfetch`-style display of a path.
+pub fn pretty_path(path: &str) -> String {
+    let home = crate::core::home_dir().to_string_lossy().into_owned();
+    match path.strip_prefix(&home) {
+        Some(rest) if !home.is_empty() && home != "/" => format!("~{rest}"),
+        _ => path.to_string(),
+    }
+}
+
+/// Folder icon + shortened path, truncated to `width`.
+pub fn path_chip(ui: &mut Ui, p: &Palette, path: &str, width: f32) {
+    let text = if path.is_empty() { "Not set".to_string() } else { pretty_path(path) };
+    let font = FontId::proportional(12.5);
+    let mut job = egui::text::LayoutJob::single_section(text, egui::TextFormat::simple(font, p.text_dim));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width - 22.0);
+    let g = ui.painter().layout_job(job);
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 22.0, 20.0), Sense::hover());
+    icons::paint(ui, "folder", Rect::from_min_size(pos2(rect.left(), rect.center().y - 7.0), Vec2::splat(14.0)), p.text_dim);
+    ui.painter().galley(pos2(rect.left() + 20.0, rect.center().y - g.size().y / 2.0), g, p.text_dim);
+    resp.on_hover_text(path);
 }

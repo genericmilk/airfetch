@@ -328,7 +328,7 @@ impl App {
                     ui.label(RichText::new(format!("No results for \"{}\"", self.ui.search_text)).font(semibold_size(14.0)));
                 });
             } else {
-                empty_state(ui, p);
+                self.empty_state(ui, p, view);
             }
             return;
         }
@@ -458,7 +458,14 @@ impl App {
         self.paint_thumb(ui, p, thumb, item.thumbnail_url.as_deref(), &item.mode);
 
         let has_file = item.file_path.as_deref().is_some_and(|f| !f.is_empty());
-        let actions_w = if has_file { 90.0 } else { 26.0 };
+        let can_retry = matches!(item.status.as_str(), "failed" | "cancelled");
+        let actions_w = if has_file {
+            90.0
+        } else if can_retry {
+            120.0
+        } else {
+            26.0
+        };
         let actions = Rect::from_min_max(pos2(content.right() - actions_w, content.top()), content.max);
         {
             let mut child = ui.new_child(UiBuilder::new().max_rect(actions).layout(Layout::right_to_left(Align::Center)));
@@ -466,6 +473,21 @@ impl App {
             let small = IconBtn { small: true, ..Default::default() };
             let more = icon_btn(&mut child, p, "more", "More", small);
             egui::Popup::menu(&more).show(|ui| self.history_menu(ui, p, item));
+            if can_retry && !has_file {
+                let resp = super::widgets::pill_button(
+                    &mut child,
+                    p,
+                    Some("retry"),
+                    "Try again",
+                    super::widgets::BtnKind::Normal,
+                    true,
+                    24.0,
+                );
+                if resp.clicked() {
+                    let id = item.id.clone();
+                    self.push(move |a| a.core.lock().retry(&id));
+                }
+            }
             if has_file {
                 let fp = item.file_path.clone().unwrap_or_default();
                 if icon_btn(&mut child, p, "play", "Open", small).clicked() {
@@ -518,7 +540,7 @@ impl App {
         if show_error {
             let err = item.error_message.clone().unwrap_or_default();
             let r = Rect::from_min_size(pos2(body.left(), y), vec2(body.width(), 14.0));
-            sub_line(ui, p, r, None, &[Span::Error(err.clone())], false, 11.0);
+            sub_line(ui, p, r, None, &[Span::Error(friendly_error(&err))], false, 11.0);
             ui.interact(r, Id::unique(("err", &item.id)), Sense::hover()).on_hover_text(err);
         }
     }
@@ -634,31 +656,124 @@ fn job_spans(job: &JobView) -> Vec<Span> {
         Status::Queued if !job.last_log.is_empty() => s.push(Span::Log(job.last_log.clone())),
         _ => {
             if let Some(e) = job.error_message.clone() {
-                s.push(Span::Error(e));
+                s.push(Span::Error(friendly_error(&e)));
             }
         }
     }
     s
 }
 
-fn empty_state(ui: &mut Ui, p: &Palette) {
-    let shortcut = if crate::core::platform() == "darwin" { "⌘V" } else { "Ctrl+V" };
-    ui.add_space((ui.available_height() / 2.0 - 90.0).max(40.0));
-    ui.vertical_centered(|ui| {
-        icons::show(ui, "download", 48.0, p.text_quiet);
-        ui.add_space(4.0);
-        ui.label(RichText::new("No downloads yet").font(semibold_size(15.0)));
-        ui.label(
-            RichText::new(format!("Copy a video URL, then press {shortcut} or click the paste button in the toolbar."))
-                .size(12.0)
-                .color(p.text_dim),
-        );
-    });
+/// Plain-English version of a download error. The original text stays
+/// available on hover and via "Copy error".
+pub fn friendly_error(raw: &str) -> String {
+    let e = raw.to_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|n| e.contains(n));
+    let msg = if has(&["cancelled by user"]) {
+        "You cancelled this download."
+    } else if has(&["unsupported url"]) {
+        "Airfetch can't download from this website."
+    } else if has(&[
+        "sign in to confirm",
+        "login required",
+        "private video",
+        "members-only",
+        "this video is private",
+        "requires authentication",
+    ]) {
+        "This video needs you to be signed in. Choose your browser in Settings › Browser."
+    } else if has(&["http error 404", "not found", "does not exist"]) {
+        "This link doesn't seem to exist any more."
+    } else if has(&["video unavailable", "not available in your country", "geo restrict", "removed"]) {
+        "This video isn't available."
+    } else if has(&["requested format is not available"]) {
+        "That quality isn't available for this video. Try a different quality in Settings."
+    } else if has(&[
+        "unable to download webpage",
+        "timed out",
+        "connection",
+        "network is unreachable",
+        "name or service not known",
+        "getaddrinfo",
+    ]) {
+        "Couldn't reach the website. Check your internet connection."
+    } else if has(&["no space left"]) {
+        "Your disk is full."
+    } else if has(&["permission denied"]) {
+        "Airfetch couldn't save to your download folder."
+    } else if has(&["exited with code"]) {
+        "Something went wrong while downloading."
+    } else {
+        return raw.trim_start_matches("ERROR:").trim().to_string();
+    };
+    msg.to_string()
+}
+
+impl App {
+    fn empty_state(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
+        let shortcut = super::onboarding::paste_shortcut();
+        let folder = view.active_project().map(|p| super::widgets::pretty_path(&p.output_directory)).unwrap_or_default();
+        ui.add_space((ui.available_height() / 2.0 - 150.0).max(30.0));
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
+            ui.painter().circle_filled(rect.center(), 42.0, p.accent.gamma_multiply(0.14));
+            icons::paint_stroke(ui, "download", rect.shrink(22.0), p.accent, 2.2);
+            ui.add_space(16.0);
+            ui.label(RichText::new("Save your first video").font(egui::FontId::new(20.0, super::theme::bold())).color(p.text));
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Copy a link from YouTube, Vimeo, TikTok or thousands of other sites,\nthen paste it here.")
+                    .size(13.0)
+                    .color(p.text_dim),
+            );
+            ui.add_space(18.0);
+            let ready = view.ytdlp_path.is_some();
+            let label = if ready { "Paste Link" } else { "Getting ready…" };
+            if super::widgets::pill_button(ui, p, Some("plus"), label, super::widgets::BtnKind::Primary, ready, 36.0).clicked() {
+                self.push(|a| {
+                    let text = platform::read_clipboard();
+                    super::toolbar::start_from_text(a.core, &text);
+                });
+            }
+            ui.add_space(8.0);
+            ui.label(RichText::new(format!("or press {shortcut}")).size(12.0).color(p.text_quiet));
+            ui.add_space(28.0);
+            let dir = view.active_project().map(|p| p.output_directory.clone()).unwrap_or_default();
+            ui.horizontal(|ui| {
+                let text = format!("Downloads are saved to {folder}");
+                let max_text = (ui.available_width() - 140.0).clamp(120.0, 520.0);
+                let tw = ui
+                    .painter()
+                    .layout_no_wrap(text.clone(), egui::FontId::proportional(12.0), p.text_dim)
+                    .size()
+                    .x
+                    .min(max_text);
+                ui.add_space(((ui.available_width() - tw - 96.0) / 2.0).max(0.0));
+                ui.allocate_ui(vec2(tw, 16.0), |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.text_dim)).truncate());
+                });
+                let open = ui.add(egui::Button::new(RichText::new("Open folder").size(12.0).color(p.accent)).frame(false));
+                if open.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.push(move |_| {
+                        platform::open_path(&dir);
+                    });
+                }
+            });
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_read_as_plain_english() {
+        assert_eq!(friendly_error("Cancelled by user"), "You cancelled this download.");
+        assert!(friendly_error("ERROR: [youtube] abc: Sign in to confirm you're not a bot").contains("signed in"));
+        assert!(friendly_error("ERROR: Unsupported URL: https://x").contains("can't download from this website"));
+        assert!(friendly_error("ERROR: Unable to download webpage: HTTP Error 404: Not Found").contains("doesn't seem to exist"));
+        assert_eq!(friendly_error("ERROR: something odd"), "something odd");
+    }
 
     #[test]
     fn sizes_match_utils_js() {

@@ -5,7 +5,7 @@ use egui::{Align, Color32, CursorIcon, FontId, Id, Layout, Rect, RichText, Sense
 
 use super::theme::{Palette, semibold_size};
 use super::view::View;
-use super::widgets::{BtnKind, IconBtn, button_sized, icon_btn, segmented};
+use super::widgets::{BtnKind, IconBtn, button_sized, icon_btn, pill_button, segmented_labeled};
 use super::{App, icons};
 use crate::core::manager::sanitize_project_name;
 use crate::core::model::AppUpdateStatus;
@@ -42,31 +42,35 @@ impl App {
         let inner = Rect::from_min_max(rect.min + vec2(left_pad, 0.0), rect.max - vec2(16.0, 0.0));
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::left_to_right(Align::Center)));
         row.spacing_mut().item_spacing.x = 8.0;
-        let paste = icon_btn(
-            &mut row,
-            p,
-            "plus",
-            &format!("Download URL from clipboard ({})", cmd("V")),
-            IconBtn { disabled: view.ytdlp_path.is_none(), ..Default::default() },
-        );
+        let ready = view.ytdlp_path.is_some();
+        let paste = pill_button(&mut row, p, Some("plus"), "Paste Link", BtnKind::Primary, ready, 28.0);
+        let paste = if ready {
+            paste.on_hover_text(format!("Download the link you copied ({})", cmd("V")))
+        } else {
+            paste.on_disabled_hover_text("Airfetch is still getting ready…")
+        };
         if paste.clicked() {
             self.push(|a| {
                 let text = platform::read_clipboard();
                 start_from_text(a.core, &text);
             });
         }
-        if icon_btn(&mut row, p, "folder", "Open download folder", IconBtn::default()).clicked() {
+
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)));
+        right.spacing_mut().item_spacing.x = 6.0;
+        if icon_btn(&mut right, p, "gear", &format!("Settings ({})", cmd(",")), IconBtn { plain: true, ..Default::default() })
+            .clicked()
+        {
+            self.ui.settings_open = true;
+        }
+        if icon_btn(&mut right, p, "folder", "Open download folder", IconBtn { plain: true, ..Default::default() }).clicked() {
             let dir = view.active_project().map(|p| p.output_directory.clone()).unwrap_or_default();
             self.push(move |_| {
                 platform::open_path(&dir);
             });
         }
-        if icon_btn(&mut row, p, "gear", &format!("Preferences ({})", cmd(",")), IconBtn::default()).clicked() {
-            self.ui.settings_open = true;
-        }
-
-        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)));
-        if let Some(mode) = segmented(&mut right, p, view.mode(), &MODES, false) {
+        right.add_space(6.0);
+        if let Some(mode) = segmented_labeled(&mut right, p, view.mode(), &MODES) {
             let mode = mode.to_string();
             self.push(move |a| a.core.lock().update_defaults(|d| d.mode = mode));
         }

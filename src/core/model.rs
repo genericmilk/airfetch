@@ -250,6 +250,9 @@ pub struct Project {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Prefs {
+    /// Show technical settings (formats, network, custom arguments).
+    #[serde(rename = "advancedOptions", deserialize_with = "lenient")]
+    pub advanced_options: bool,
     #[serde(rename = "cookiesBrowser", deserialize_with = "lenient_string")]
     pub cookies_browser: String,
     #[serde(rename = "cookiesProfile", deserialize_with = "lenient_string")]
@@ -275,6 +278,7 @@ impl Default for Prefs {
     /// `DEFAULT_PREFS()` minus the download root (filled by the manager).
     fn default() -> Self {
         Self {
+            advanced_options: false,
             cookies_browser: "safari".into(),
             cookies_profile: String::new(),
             onboarding_completed: false,

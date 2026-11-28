@@ -48,15 +48,39 @@ const DONE: &str = r#"{"onboardingCompleted":true}"#;
 fn onboarding_picks_a_browser_and_finishes() {
     let f = fixture(None, true);
     let mut h = harness(&f.core);
+    // Pretend Chrome (used recently) and Safari are installed.
+    let found = |id: &str, profile: bool| crate::core::browsers::InstalledBrowser {
+        id: id.into(),
+        has_profile: profile,
+        last_used: profile.then(std::time::SystemTime::now),
+    };
+    let state = h.state_mut();
+    state.ui.detected_browsers = Some(vec![found("chrome", true), found("safari", false)]);
+    state.ui.onboarding_initialised = false;
+    state.ui.onboarding_selection = None;
     h.run_steps(3);
-    assert!(h.query_by_label("Welcome to Airfetch").is_some(), "browser phase shows when the engine is installed");
-    h.get_by_label("Firefox").click();
+    assert!(h.query_by_label("Welcome to Airfetch").is_some());
+    h.get_by_label("Get Started").click();
+    h.run_steps(3);
+    assert_eq!(h.state().ui.onboarding_selection.as_deref(), Some("chrome"), "most recently used browser is pre-selected");
+    assert!(h.query_by_label("Firefox").is_none(), "browsers not on this computer stay folded away");
+    h.get_by_label("Safari").click();
     h.run_steps(2);
     h.get_by_label("Continue").click();
     h.run_steps(3);
+    assert!(h.query_by_label("You're all set").is_some());
+    h.get_by_label("Back").click();
+    h.run_steps(2);
+    h.get_by_label("Don't use a browser").click();
+    h.run_steps(2);
+    h.get_by_label("Continue").click();
+    h.run_steps(2);
+    assert!(!f.core.lock().prefs.onboarding_completed, "nothing is saved until the last step");
+    h.get_by_label("Start Downloading").click();
+    h.run_steps(3);
     let m = f.core.lock();
     assert!(m.prefs.onboarding_completed);
-    assert_eq!(m.prefs.cookies_browser, "firefox");
+    assert_eq!(m.prefs.cookies_browser, "none");
     let saved = std::fs::read_to_string(f.paths.prefs()).unwrap();
     assert!(saved.contains(r#""onboardingCompleted": true"#));
 }
@@ -156,11 +180,22 @@ fn settings_toggles_and_mode_write_prefs() {
     h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     h.run_steps(2);
-    h.get_by_label("Processing").click();
+    assert!(h.query_by_label("Files & Subtitles").is_none(), "advanced pages are hidden by default");
+    h.get_by_label("Show advanced options").click();
     h.run_steps(2);
-    h.get_by_label("Embed chapter markers").click();
+    assert!(f.core.lock().prefs.advanced_options);
+    h.get_by_label("Files & Subtitles").click();
+    h.run_steps(2);
+    h.get_by_label("Add chapter markers").click();
     h.run_steps(2);
     assert!(f.core.lock().prefs.defaults.embed_chapters);
+    h.get_by_label("Downloads").click();
+    h.run_steps(2);
+    h.get_by_label("Skip sponsor segments").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Skip sponsor segments").click();
+    h.run_steps(2);
+    assert!(f.core.lock().prefs.defaults.sponsor_block_remove);
     h.get_by_label("Close (Esc)").click();
     h.run_steps(2);
     h.get_by_label("Audio").click();
@@ -169,6 +204,7 @@ fn settings_toggles_and_mode_write_prefs() {
     assert_eq!(m.prefs.defaults.mode, "audio");
     let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.paths.prefs()).unwrap()).unwrap();
     assert_eq!(saved["defaults"]["embedChapters"], true);
+    assert_eq!(saved["advancedOptions"], true);
     assert!(saved["defaults"].get("outputDirectory").is_none());
 }
 
@@ -240,8 +276,34 @@ fn render_screens() {
     h.key_press(Key::Escape);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     shot(&mut h, "settings-general");
-    h.get_by_label("Cookies").click();
-    shot(&mut h, "settings-cookies");
+    h.get_by_label("Downloads").click();
+    shot(&mut h, "settings-downloads");
+    h.get_by_label("Browser").click();
+    shot(&mut h, "settings-browser");
+    h.get_by_label("Show advanced options").click();
+    h.run_steps(3);
+    h.get_by_label("Network & Limits").click();
+    shot(&mut h, "settings-network");
     h.get_by_label("About").click();
     shot(&mut h, "settings-about");
+
+    // Fresh install: empty window and the three setup steps.
+    let f = fixture(None, true);
+    let core = f.core.clone();
+    let mut h = Harness::builder().with_size([1000.0, 680.0]).wgpu().build_eframe(move |cc| App::with_core(cc, core));
+    shot(&mut h, "onboarding-1-welcome");
+    h.get_by_label("Get Started").click();
+    shot(&mut h, "onboarding-2-browser");
+    h.get_by_label("Continue").click();
+    h.run_steps(2);
+    shot(&mut h, "onboarding-3-done");
+    h.get_by_label("Start Downloading").click();
+    h.run_steps(2);
+    shot(&mut h, "empty");
+    h.ctx.set_theme(egui::Theme::Light);
+    shot(&mut h, "empty-light");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    h.run_steps(2);
+    h.get_by_label("Downloads").click();
+    shot(&mut h, "settings-light");
 }

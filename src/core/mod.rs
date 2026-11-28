@@ -3,6 +3,7 @@
 
 pub mod app_update;
 pub mod args;
+pub mod browsers;
 pub mod cookies;
 pub mod manager;
 pub mod model;

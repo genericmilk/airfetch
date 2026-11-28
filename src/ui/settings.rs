@@ -1,63 +1,63 @@
-//! Settings sheet: General, Cookies, Format, Processing, Network, About.
+//! Settings: a sidebar of plain-language sections. Technical controls stay
+//! hidden until "Advanced options" is switched on (saved in prefs).
 
-use egui::{Align, Color32, ComboBox, DragValue, Layout, RichText, Stroke, Ui, vec2};
+use egui::{
+    Align, Color32, ComboBox, CursorIcon, DragValue, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2,
+};
 
-use super::theme::{Palette, bold};
+use super::onboarding::{browser_picker, safari_access};
+use super::theme::{Palette, bold, semibold_size};
 use super::view::View;
 use super::widgets::{
-    BtnKind, IconBtn, button, code_box, hint, icon_btn, section_title, segmented, settings_row, text_input, toggle,
+    BtnKind, Group, IconBtn, group, group_title, icon_btn, page_header, path_chip, pill_button, segmented_labeled, switch,
+    text_input,
 };
-use super::{App, Tab, icons, onboarding};
-use crate::core::args::browser_label;
+use super::{App, OnboardingPhase, Tab, icons};
 use crate::core::model::{AppUpdateStatus, Options, Prefs};
 use crate::core::platform;
 
-const TABS: [(Tab, &str, &str); 6] = [
-    (Tab::General, "General", "gear"),
-    (Tab::Cookies, "Cookies", "key"),
-    (Tab::Format, "Format", "film"),
-    (Tab::Processing, "Processing", "tag"),
-    (Tab::Network, "Network", "globe"),
-    (Tab::About, "About", "info"),
-];
+const SIDEBAR_W: f32 = 200.0;
+const FIELD_W: f32 = 210.0;
 
-pub const SELECTABLE_BROWSERS: [&str; 11] =
-    ["safari", "chrome", "chromeCanary", "arc", "dia", "firefox", "edge", "brave", "vivaldi", "opera", "chromium"];
+const SIMPLE_TABS: [(Tab, &str, &str); 3] =
+    [(Tab::General, "General", "gear"), (Tab::Downloads, "Downloads", "download"), (Tab::Browser, "Browser", "globe")];
+const ADVANCED_TABS: [(Tab, &str, &str); 2] =
+    [(Tab::Files, "Files & Subtitles", "file"), (Tab::Network, "Network & Limits", "sliders")];
 
 const VIDEO_QUALITIES: [(&str, &str); 8] = [
     ("best", "Best available"),
-    ("q2160", "2160p (4K)"),
-    ("q1440", "1440p (2K)"),
-    ("q1080", "1080p (Full HD)"),
-    ("q720", "720p (HD)"),
-    ("q480", "480p"),
-    ("q360", "360p"),
-    ("worst", "Worst (smallest)"),
+    ("q2160", "4K (2160p)"),
+    ("q1440", "2K (1440p)"),
+    ("q1080", "Full HD (1080p)"),
+    ("q720", "HD (720p)"),
+    ("q480", "Smaller (480p)"),
+    ("q360", "Smallest (360p)"),
+    ("worst", "Lowest quality"),
 ];
-const VIDEO_CONTAINERS: [(&str, &str); 4] = [("mp4", "MP4"), ("mkv", "MKV"), ("webm", "WEBM"), ("mov", "MOV")];
+const VIDEO_CONTAINERS: [(&str, &str); 4] =
+    [("mp4", "MP4 (plays everywhere)"), ("mkv", "MKV"), ("webm", "WebM"), ("mov", "MOV (QuickTime)")];
 const AUDIO_FORMATS: [(&str, &str); 9] = [
-    ("best", "Best (no re-encode)"),
-    ("mp3", "MP3"),
+    ("mp3", "MP3 (plays everywhere)"),
     ("m4a", "M4A"),
     ("aac", "AAC"),
-    ("opus", "OPUS"),
-    ("flac", "FLAC"),
-    ("wav", "WAV"),
-    ("vorbis", "VORBIS"),
-    ("alac", "ALAC"),
+    ("opus", "Opus"),
+    ("flac", "FLAC (lossless)"),
+    ("wav", "WAV (uncompressed)"),
+    ("vorbis", "Ogg Vorbis"),
+    ("alac", "Apple Lossless"),
+    ("best", "Original (no conversion)"),
 ];
 const RECODE_FORMATS: [(&str, &str); 8] = [
-    ("none", "No re-encoding"),
+    ("none", "Don't convert"),
     ("mp4", "MP4"),
     ("mkv", "MKV"),
     ("mov", "MOV"),
     ("avi", "AVI"),
-    ("webm", "WEBM"),
+    ("webm", "WebM"),
     ("flv", "FLV"),
     ("gif", "GIF"),
 ];
-const MODES: [(&str, &str, &str); 2] = [("video", "Video", "film"), ("audio", "Audio", "music")];
-const FIELD_W: f32 = 360.0;
+const MODES: [(&str, &str, &str); 2] = [("video", "Video", "film"), ("audio", "Audio only", "music")];
 
 fn select(ui: &mut Ui, id: &str, value: &str, options: &[(&str, &str)]) -> Option<String> {
     let label = options.iter().find(|(v, _)| *v == value).map(|(_, l)| *l).unwrap_or(value);
@@ -72,6 +72,14 @@ fn select(ui: &mut Ui, id: &str, value: &str, options: &[(&str, &str)]) -> Optio
     out
 }
 
+fn file_manager() -> &'static str {
+    match crate::core::platform() {
+        "win32" => "Explorer",
+        "darwin" => "Finder",
+        _ => "your file manager",
+    }
+}
+
 impl App {
     fn set_default(&mut self, f: impl FnOnce(&mut Options) + 'static) {
         self.push(move |a| a.core.lock().update_defaults(f));
@@ -81,29 +89,77 @@ impl App {
         self.push(move |a| a.core.lock().update_prefs(f));
     }
 
-    /// A text field bound to a defaults key; writes on every edit.
     #[expect(clippy::too_many_arguments, reason = "one call per settings row reads clearer than a builder")]
-    fn default_text(
+    fn opt_switch(
         &mut self,
         ui: &mut Ui,
+        g: &mut Group<'_>,
         p: &Palette,
         label: &str,
-        value: &str,
-        placeholder: &str,
-        enabled: bool,
-        set: fn(&mut Options, String),
+        caption: Option<&str>,
+        on: bool,
+        set: fn(&mut Options, bool),
     ) {
-        settings_row(ui, p, label, |ui| {
-            let mut v = value.to_string();
-            if text_input(ui, p, &mut v, placeholder, FIELD_W, enabled).changed() {
+        g.row(ui, label, caption, |ui| {
+            if let Some(v) = switch(ui, p, on, label) {
                 self.set_default(move |o| set(o, v));
             }
         });
     }
 
-    fn default_toggle(&mut self, ui: &mut Ui, p: &Palette, value: bool, label: &str, set: fn(&mut Options, bool)) {
-        settings_row(ui, p, "", |ui| {
-            if let Some(v) = toggle(ui, p, value, label) {
+    #[expect(clippy::too_many_arguments, reason = "one call per settings row reads clearer than a builder")]
+    fn opt_text(
+        &mut self,
+        ui: &mut Ui,
+        g: &mut Group<'_>,
+        p: &Palette,
+        label: &str,
+        caption: Option<&str>,
+        value: &str,
+        placeholder: &str,
+        set: fn(&mut Options, String),
+    ) {
+        g.row(ui, label, caption, |ui| {
+            let mut v = value.to_string();
+            if text_input(ui, p, &mut v, placeholder, FIELD_W, true).changed() {
+                self.set_default(move |o| set(o, v));
+            }
+        });
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "one call per settings row reads clearer than a builder")]
+    fn opt_number(
+        &mut self,
+        ui: &mut Ui,
+        g: &mut Group<'_>,
+        label: &str,
+        caption: Option<&str>,
+        value: i64,
+        range: std::ops::RangeInclusive<i64>,
+        set: fn(&mut Options, i64),
+    ) {
+        g.row(ui, label, caption, |ui| {
+            let mut v = value;
+            if ui.add(DragValue::new(&mut v).range(range)).changed() {
+                self.set_default(move |o| set(o, v));
+            }
+        });
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "one call per settings row reads clearer than a builder")]
+    fn opt_select(
+        &mut self,
+        ui: &mut Ui,
+        g: &mut Group<'_>,
+        label: &str,
+        caption: Option<&str>,
+        value: &str,
+        options: &[(&str, &str)],
+        set: fn(&mut Options, String),
+    ) {
+        g.row(ui, label, caption, |ui| {
+            let id = format!("{label}-{}", options.first().map(|o| o.0).unwrap_or_default());
+            if let Some(v) = select(ui, &id, value, options) {
                 self.set_default(move |o| set(o, v));
             }
         });
@@ -113,350 +169,519 @@ impl App {
         if !self.ui.settings_open {
             return;
         }
-        let frame =
-            egui::Frame::new().fill(p.bg2).corner_radius(16.0).stroke(Stroke::new(1.0, p.border_strong)).shadow(egui::Shadow {
-                offset: [0, 20],
-                blur: 60,
-                spread: 0,
-                color: Color32::from_black_alpha(if p.dark { 150 } else { 50 }),
-            });
+        let advanced = view.prefs.advanced_options;
+        // Leaving advanced mode while on an advanced page lands on General.
+        if !advanced && matches!(self.ui.active_tab, Tab::Files | Tab::Network) {
+            self.ui.active_tab = Tab::General;
+        }
         let screen = ctx.content_rect();
-        let size = vec2(720f32.min(screen.width() * 0.96), 600f32.min(screen.height() * 0.92));
+        let size = vec2(780f32.min(screen.width() - 32.0), 580f32.min(screen.height() - 32.0));
+        let frame =
+            egui::Frame::new().fill(p.bg).corner_radius(16.0).stroke(Stroke::new(1.0, p.border_strong)).shadow(egui::Shadow {
+                offset: [0, 18],
+                blur: 50,
+                spread: 0,
+                color: Color32::from_black_alpha(if p.dark { 140 } else { 40 }),
+            });
         egui::Modal::new(egui::Id::unique("settings")).backdrop_color(p.scrim).frame(frame).show(ctx, |ui| {
             ui.set_width(size.x);
             ui.set_height(size.y);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            // Header: tabs + close.
-            egui::Frame::new()
-                .fill(p.chrome)
-                .corner_radius(egui::CornerRadius { nw: 16, ne: 16, sw: 0, se: 0 })
-                .inner_margin(egui::Margin::symmetric(12, 10))
-                .show(ui, |ui| {
-                    ui.set_width(size.x - 24.0);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for (tab, label, icon) in TABS {
-                            if tab_button(ui, p, label, icon, self.ui.active_tab == tab).clicked() {
-                                self.ui.active_tab = tab;
-                            }
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icon_btn(ui, p, "x", "Close (Esc)", IconBtn { small: true, plain: true, ..Default::default() })
-                                .clicked()
-                            {
-                                self.ui.settings_open = false;
-                            }
-                        });
-                    });
-                });
-            ui.painter().hline(ui.min_rect().x_range(), ui.min_rect().bottom(), Stroke::new(1.0, p.border));
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 18, bottom: 22 }).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
+            let full = Rect::from_min_size(ui.max_rect().min, size);
+            let side = Rect::from_min_size(full.min, vec2(SIDEBAR_W, size.y));
+            let content = Rect::from_min_max(pos2(side.right(), full.top()), full.max);
+            ui.painter().rect_filled(side, egui::CornerRadius { nw: 16, sw: 16, ne: 0, se: 0 }, p.chrome);
+            ui.painter().vline(side.right(), side.y_range(), Stroke::new(1.0, p.border));
+            let mut side_ui = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(12.0, 16.0))));
+            self.settings_sidebar(&mut side_ui, p, advanced);
+            let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
+            self.settings_content(&mut content_ui, p, view);
+        });
+    }
+
+    fn settings_sidebar(&mut self, ui: &mut Ui, p: &Palette, advanced: bool) {
+        let area = ui.max_rect();
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add_space(4.0);
+        ui.label(RichText::new("Settings").font(FontId::new(17.0, bold())).color(p.text));
+        ui.add_space(12.0);
+        for (tab, label, icon) in SIMPLE_TABS {
+            if sidebar_item(ui, p, label, icon, self.ui.active_tab == tab).clicked() {
+                self.ui.active_tab = tab;
+            }
+        }
+        if advanced {
+            ui.add_space(12.0);
+            ui.label(RichText::new("Advanced").font(semibold_size(11.0)).color(p.text_quiet));
+            ui.add_space(2.0);
+            for (tab, label, icon) in ADVANCED_TABS {
+                if sidebar_item(ui, p, label, icon, self.ui.active_tab == tab).clicked() {
+                    self.ui.active_tab = tab;
+                }
+            }
+        }
+        ui.add_space(12.0);
+        if sidebar_item(ui, p, "About", "info", self.ui.active_tab == Tab::About).clicked() {
+            self.ui.active_tab = Tab::About;
+        }
+        // The advanced switch sits at the bottom of the sidebar.
+        let r = Rect::from_min_max(pos2(area.left(), area.bottom() - 40.0), area.max);
+        ui.painter().hline(r.x_range(), r.top() - 10.0, Stroke::new(1.0, p.border));
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(Layout::left_to_right(Align::Center)));
+        row.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(RichText::new("Advanced options").font(semibold_size(12.5)).color(p.text));
+            ui.label(RichText::new("Formats, network and more").size(11.0).color(p.text_dim));
+        });
+        row.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if let Some(v) = switch(ui, p, advanced, "Show advanced options") {
+                self.set_pref(move |pr| pr.advanced_options = v);
+            }
+        });
+    }
+
+    fn settings_content(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
+        let rect = ui.max_rect();
+        let body = Rect::from_min_max(pos2(rect.left(), rect.top() + 8.0), pos2(rect.right(), rect.bottom() - 8.0));
+        let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        egui::ScrollArea::vertical().auto_shrink(false).id_salt(("settings-scroll", self.ui.active_tab as u8)).show(
+            &mut body_ui,
+            |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 16, bottom: 12 }).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let advanced = view.prefs.advanced_options;
                     match self.ui.active_tab {
-                        Tab::General => self.general_pane(ui, p, view),
-                        Tab::Cookies => self.cookies_pane(ui, p, view),
-                        Tab::Format => self.format_pane(ui, p, view),
-                        Tab::Processing => self.processing_pane(ui, p, view),
-                        Tab::Network => self.network_pane(ui, p, view),
-                        Tab::About => self.about_pane(ui, p, view),
+                        Tab::General => self.general_page(ui, p, view, advanced),
+                        Tab::Downloads => self.downloads_page(ui, p, view, advanced),
+                        Tab::Browser => self.browser_page(ui, p, view, advanced),
+                        Tab::Files => self.files_page(ui, p, view),
+                        Tab::Network => self.network_page(ui, p, view),
+                        Tab::About => self.about_page(ui, p, view, advanced),
                     }
                 });
+            },
+        );
+        // Close button over the content's top-right corner.
+        let close = Rect::from_min_size(pos2(rect.right() - 44.0, rect.top() + 12.0), vec2(32.0, 28.0));
+        let mut close_ui = ui.new_child(egui::UiBuilder::new().max_rect(close));
+        if icon_btn(&mut close_ui, p, "x", "Close (Esc)", IconBtn { plain: true, ..Default::default() }).clicked() {
+            self.ui.settings_open = false;
+        }
+    }
+
+    fn general_page(&mut self, ui: &mut Ui, p: &Palette, view: &View, advanced: bool) {
+        page_header(ui, p, "General", "Where your downloads go and how Airfetch keeps you posted.");
+        let d = view.prefs.defaults.clone();
+        let project = view.active_project().cloned();
+        group(ui, p, |ui, g| {
+            let caption = match &project {
+                Some(pr) if view.projects.len() > 1 => format!("For the “{}” project. Each project has its own folder.", pr.name),
+                _ => "Every download is saved here.".to_string(),
+            };
+            g.row(ui, "Save downloads to", Some(&caption), |ui| {
+                if pill_button(ui, p, None, "Change…", BtnKind::Normal, true, 28.0).clicked()
+                    && let Some(pr) = project.clone()
+                {
+                    self.push(move |a| {
+                        if let Some(dir) = platform::choose_folder(Some(&pr.output_directory)) {
+                            a.core.lock().set_project_folder(&pr.id, &dir);
+                        }
+                    });
+                }
+                path_chip(ui, p, project.as_ref().map(|p| p.output_directory.as_str()).unwrap_or(""), 150.0);
+            });
+            let notify = view.prefs.notify_on_complete;
+            let caption = format!("Click the notification to show the file in {}.", file_manager());
+            g.row(ui, "Notify me when a download finishes", Some(&caption), |ui| {
+                if let Some(v) = switch(ui, p, notify, "Notify me when a download finishes") {
+                    self.set_pref(move |pr| pr.notify_on_complete = v);
+                }
+            });
+        });
+
+        group_title(ui, p, "Playlists");
+        group(ui, p, |ui, g| {
+            self.opt_switch(
+                ui,
+                g,
+                p,
+                "Download the whole playlist",
+                Some("When a link is part of a playlist, save every video in it. When off, only the video you linked is saved."),
+                d.download_playlist,
+                |o, v| o.download_playlist = v,
+            );
+            if advanced && d.download_playlist {
+                self.opt_text(
+                    ui,
+                    g,
+                    p,
+                    "Only these items",
+                    Some("Positions in the playlist, e.g. 1-3,7"),
+                    &d.playlist_items,
+                    "All items",
+                    |o, v| o.playlist_items = v,
+                );
+            }
+        });
+
+        if advanced {
+            group_title(ui, p, "File names");
+            group(ui, p, |ui, g| {
+                g.row(ui, "Name files using", Some("A yt-dlp output template."), |ui| {
+                    let mut v = d.output_template.clone();
+                    let edit = egui::TextEdit::singleline(&mut v)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(FIELD_W)
+                        .margin(vec2(8.0, 4.0));
+                    if ui.add(edit).changed() {
+                        self.set_default(move |o| o.output_template = v);
+                    }
+                });
+                self.opt_switch(
+                    ui,
+                    g,
+                    p,
+                    "Use simple file names",
+                    Some("Only plain letters, numbers and underscores. Helps with older devices."),
+                    d.restrict_filenames,
+                    |o, v| o.restrict_filenames = v,
+                );
+            });
+        }
+    }
+
+    fn downloads_page(&mut self, ui: &mut Ui, p: &Palette, view: &View, advanced: bool) {
+        page_header(ui, p, "Downloads", "Choose what you get when you paste a link.");
+        let d = view.prefs.defaults.clone();
+        group(ui, p, |ui, g| {
+            g.row(ui, "When I paste a link, save", Some("You can also switch this at the top of the window."), |ui| {
+                if let Some(m) = segmented_labeled(ui, p, &d.mode, &MODES) {
+                    let m = m.to_string();
+                    self.set_default(move |o| o.mode = m);
+                }
+            });
+        });
+
+        group_title(ui, p, "Video");
+        group(ui, p, |ui, g| {
+            self.opt_select(
+                ui,
+                g,
+                "Quality",
+                Some("Higher quality means bigger files."),
+                &d.video_quality,
+                &VIDEO_QUALITIES,
+                |o, v| o.video_quality = v,
+            );
+            self.opt_select(
+                ui,
+                g,
+                "File type",
+                Some("MP4 works on almost every device."),
+                &d.video_container,
+                &VIDEO_CONTAINERS,
+                |o, v| o.video_container = v,
+            );
+            if advanced {
+                self.opt_select(
+                    ui,
+                    g,
+                    "Convert video to",
+                    Some("Re-encode after download. Slow."),
+                    &d.recode_format,
+                    &RECODE_FORMATS,
+                    |o, v| o.recode_format = v,
+                );
+                self.opt_text(
+                    ui,
+                    g,
+                    p,
+                    "Custom format",
+                    Some("A yt-dlp -f selector. Overrides quality."),
+                    &d.custom_format,
+                    "e.g. bv*+ba",
+                    |o, v| o.custom_format = v,
+                );
+            }
+        });
+
+        group_title(ui, p, "Audio");
+        group(ui, p, |ui, g| {
+            self.opt_select(ui, g, "File type", Some("MP3 plays almost everywhere."), &d.audio_format, &AUDIO_FORMATS, |o, v| {
+                o.audio_format = v
+            });
+            if advanced {
+                self.opt_number(
+                    ui,
+                    g,
+                    "Audio quality",
+                    Some("0 is the best, 10 the smallest file."),
+                    d.audio_quality,
+                    0..=10,
+                    |o, v| o.audio_quality = v,
+                );
+            }
+        });
+
+        group_title(ui, p, "Extras");
+        group(ui, p, |ui, g| {
+            self.opt_switch(
+                ui,
+                g,
+                p,
+                "Add cover art",
+                Some("Shows the video's thumbnail in your music or video player."),
+                d.embed_thumbnail,
+                |o, v| o.embed_thumbnail = v,
+            );
+            self.opt_switch(ui, g, p, "Add title and artist details", None, d.embed_metadata, |o, v| o.embed_metadata = v);
+            self.opt_switch(
+                ui,
+                g,
+                p,
+                "Skip sponsor segments",
+                Some("Cuts out sponsored sections in YouTube videos, using SponsorBlock."),
+                d.sponsor_block_remove,
+                |o, v| o.sponsor_block_remove = v,
+            );
+        });
+    }
+
+    fn browser_page(&mut self, ui: &mut Ui, p: &Palette, view: &View, advanced: bool) {
+        page_header(
+            ui,
+            p,
+            "Browser",
+            "Use your browser's sign-in to download videos that need an account. Nothing is sent anywhere.",
+        );
+        let prefs = &view.prefs;
+        if let Some(id) = browser_picker(self, ui, p, Some(&prefs.cookies_browser)) {
+            self.set_pref(move |pr| pr.cookies_browser = id);
+        }
+        if prefs.cookies_browser == "safari" {
+            let profile = prefs.cookies_profile.clone();
+            safari_access(self, ui, p, &profile);
+        }
+        ui.add_space(16.0);
+        let browser = prefs.cookies_browser.clone();
+        group(ui, p, |ui, g| {
+            if advanced && browser != "none" {
+                let safari = browser == "safari";
+                let (label, caption) = if safari {
+                    ("Safari cookies file", "Leave empty to use Safari's usual location.")
+                } else {
+                    ("Browser profile", "A profile name or folder. Leave empty for the one you used last.")
+                };
+                g.row(ui, label, Some(caption), |ui| {
+                    if pill_button(ui, p, None, "Choose…", BtnKind::Normal, true, 28.0).clicked() {
+                        self.push(move |a| {
+                            let picked = if safari {
+                                platform::choose_file(&[("Safari cookies", &["binarycookies"])])
+                            } else {
+                                platform::choose_folder(None)
+                            };
+                            if let Some(path) = picked {
+                                a.core.lock().update_prefs(|pr| pr.cookies_profile = path);
+                            }
+                        });
+                    }
+                    let mut v = view.prefs.cookies_profile.clone();
+                    if text_input(ui, p, &mut v, "Automatic", 120.0, true).changed() {
+                        self.set_pref(move |pr| pr.cookies_profile = v);
+                    }
+                });
+            }
+            if advanced {
+                let file = view.prefs.defaults.cookies_file.clone();
+                g.row(ui, "Cookies file", Some("An exported cookies.txt, used as well as your browser."), |ui| {
+                    if pill_button(ui, p, None, "Choose…", BtnKind::Normal, true, 28.0).clicked() {
+                        self.push(|a| {
+                            if let Some(path) = platform::choose_file(&[]) {
+                                a.core.lock().update_defaults(|o| o.cookies_file = Some(path));
+                            }
+                        });
+                    }
+                    if file.is_some() && pill_button(ui, p, None, "Remove", BtnKind::Normal, true, 28.0).clicked() {
+                        self.set_default(|o| o.cookies_file = None);
+                    }
+                    if let Some(f) = &file {
+                        path_chip(ui, p, f, 90.0);
+                    }
+                });
+            }
+            g.row(ui, "Set up Airfetch again", Some("Walk through the welcome steps once more."), |ui| {
+                if pill_button(ui, p, None, "Start Setup…", BtnKind::Normal, true, 28.0).clicked() {
+                    self.ui.onboarding_phase = OnboardingPhase::Browser;
+                    self.ui.onboarding_selection = Some(browser.clone());
+                    self.ui.settings_open = false;
+                    self.set_pref(|pr| pr.onboarding_completed = false);
+                }
             });
         });
     }
 
-    fn general_pane(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
-        let d = &view.prefs.defaults;
-        let active = view.active_project().cloned();
-        settings_row(ui, p, "Folder", |ui| {
-            code_box(ui, p, active.as_ref().map(|a| a.output_directory.as_str()).unwrap_or("—"), FIELD_W - 90.0);
-            if button(ui, p, "Choose…", BtnKind::Normal, true).clicked()
-                && let Some(proj) = active.clone()
-            {
-                self.push(move |a| {
-                    if let Some(dir) = platform::choose_folder(Some(&proj.output_directory)) {
-                        a.core.lock().set_project_folder(&proj.id, &dir);
-                    }
-                });
-            }
-        });
-        hint(ui, p, "Each project keeps its own download folder. Switch projects from the titlebar.");
-        ui.add_space(6.0);
-        settings_row(ui, p, "Template", |ui| {
-            let mut v = d.output_template.clone();
-            let edit =
-                egui::TextEdit::singleline(&mut v).font(egui::TextStyle::Monospace).desired_width(FIELD_W).margin(vec2(8.0, 4.0));
-            if ui.add(edit).changed() {
-                self.set_default(move |o| o.output_template = v);
-            }
-        });
-        self.default_toggle(ui, p, d.restrict_filenames, "Restrict filenames to ASCII", |o, v| o.restrict_filenames = v);
-
-        section_title(ui, p, "Notifications", false);
-        settings_row(ui, p, "", |ui| {
-            if let Some(v) = toggle(ui, p, view.prefs.notify_on_complete, "Notify when a download finishes") {
-                self.set_pref(move |pr| pr.notify_on_complete = v);
-            }
-        });
-        let fm = match crate::core::platform() {
-            "win32" => "Explorer",
-            "darwin" => "Finder",
-            _ => "your file manager",
-        };
-        hint(ui, p, format!("Click the notification to reveal the file in {fm}."));
-
-        section_title(ui, p, "Playlists", false);
-        self.default_toggle(ui, p, d.download_playlist, "Download entire playlist when URL has one", |o, v| {
-            o.download_playlist = v
-        });
-        self.default_text(ui, p, "Items", &d.playlist_items, "1-3,7 or -5::", d.download_playlist, |o, v| o.playlist_items = v);
-        hint(ui, p, "When off, only the single video referenced by the URL is downloaded — the playlist is ignored.");
-    }
-
-    fn cookies_pane(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
-        let prefs = &view.prefs;
-        hint(ui, p, "Choose the browser you're signed in with to download videos that require an account.");
-        ui.add_space(6.0);
-        settings_row(ui, p, "Browser", |ui| {
-            let opts: Vec<(&str, &str)> = SELECTABLE_BROWSERS.iter().map(|id| (*id, browser_label(id))).collect();
-            if let Some(v) = select(ui, "cookies-browser", &prefs.cookies_browser, &opts) {
-                self.set_pref(move |pr| pr.cookies_browser = v);
-            }
-        });
-        let safari = prefs.cookies_browser == "safari";
-        settings_row(ui, p, if safari { "Cookies path" } else { "Profile" }, |ui| {
-            let mut v = prefs.cookies_profile.clone();
-            let placeholder = if safari { "Default Safari cookies" } else { "Profile name or full path" };
-            if text_input(ui, p, &mut v, placeholder, FIELD_W - 90.0, true).changed() {
-                self.set_pref(move |pr| pr.cookies_profile = v);
-            }
-            if button(ui, p, "Choose…", BtnKind::Normal, true).clicked() {
-                self.push(move |a| {
-                    let picked = if safari {
-                        platform::choose_file(&[("Safari cookies", &["binarycookies"])])
-                    } else {
-                        platform::choose_folder(None)
-                    };
-                    if let Some(path) = picked {
-                        a.core.lock().update_prefs(|pr| pr.cookies_profile = path);
-                    }
-                });
-            }
-        });
-        if safari {
-            onboarding::safari_access(self, ui, p, &prefs.cookies_profile.clone());
-        }
-        settings_row(ui, p, "", |ui| {
-            if button(ui, p, "Re-run onboarding…", BtnKind::Normal, true).clicked() {
-                self.ui.onboarding_phase =
-                    if view.ytdlp_managed_installed { super::OnboardingPhase::Browser } else { super::OnboardingPhase::Install };
-                self.ui.onboarding_selection = Some(prefs.cookies_browser.clone());
-                self.ui.settings_open = false;
-                self.set_pref(|pr| pr.onboarding_completed = false);
-            }
-        });
-
-        section_title(ui, p, "Cookies file (optional)", false);
-        let file = prefs.defaults.cookies_file.clone();
-        settings_row(ui, p, "File", |ui| {
-            code_box(ui, p, file.as_deref().unwrap_or("—"), FIELD_W - 160.0);
-            if file.is_some() && button(ui, p, "Clear", BtnKind::Normal, true).clicked() {
-                self.set_default(|o| o.cookies_file = None);
-            }
-            if button(ui, p, "Choose…", BtnKind::Normal, true).clicked() {
-                self.push(|a| {
-                    if let Some(path) = platform::choose_file(&[]) {
-                        a.core.lock().update_defaults(|o| o.cookies_file = Some(path));
-                    }
-                });
-            }
-        });
-        hint(ui, p, "Layered on top of the browser selection. Handy for exported cookies.txt files.");
-    }
-
-    fn format_pane(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
-        let d = &view.prefs.defaults;
-        section_title(ui, p, "Default mode", true);
-        settings_row(ui, p, "Mode", |ui| {
-            if let Some(m) = segmented(ui, p, &d.mode, &MODES, true) {
-                let m = m.to_string();
-                self.set_default(move |o| o.mode = m);
-            }
-        });
-        section_title(ui, p, "Video", false);
-        settings_row(ui, p, "Quality", |ui| {
-            if let Some(v) = select(ui, "video-quality", &d.video_quality, &VIDEO_QUALITIES) {
-                self.set_default(move |o| o.video_quality = v);
-            }
-        });
-        settings_row(ui, p, "Container", |ui| {
-            if let Some(v) = select(ui, "video-container", &d.video_container, &VIDEO_CONTAINERS) {
-                self.set_default(move |o| o.video_container = v);
-            }
-        });
-        settings_row(ui, p, "Re-encode", |ui| {
-            if let Some(v) = select(ui, "recode", &d.recode_format, &RECODE_FORMATS) {
-                self.set_default(move |o| o.recode_format = v);
-            }
-        });
-        section_title(ui, p, "Audio", false);
-        settings_row(ui, p, "Format", |ui| {
-            if let Some(v) = select(ui, "audio-format", &d.audio_format, &AUDIO_FORMATS) {
-                self.set_default(move |o| o.audio_format = v);
-            }
-        });
-        settings_row(ui, p, "Quality", |ui| {
-            let mut q = d.audio_quality;
-            if ui.add(DragValue::new(&mut q).range(0..=10)).changed() {
-                self.set_default(move |o| o.audio_quality = q);
-            }
-            let note = match d.audio_quality {
-                0 => "(best)",
-                10 => "(worst)",
-                _ => "",
-            };
-            hint(ui, p, note);
-        });
-    }
-
-    fn processing_pane(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
+    fn files_page(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
+        page_header(ui, p, "Files & Subtitles", "Subtitles, chapters and the extra files saved next to each download.");
         let d = view.prefs.defaults.clone();
-        section_title(ui, p, "Subtitles", true);
-        self.default_toggle(ui, p, d.write_subtitles, "Write subtitle files", |o, v| o.write_subtitles = v);
-        self.default_toggle(ui, p, d.auto_subtitles, "Include auto-generated", |o, v| o.auto_subtitles = v);
-        self.default_toggle(ui, p, d.embed_subtitles, "Embed into video", |o, v| o.embed_subtitles = v);
-        let langs_enabled = d.write_subtitles || d.auto_subtitles || d.embed_subtitles;
-        self.default_text(ui, p, "Languages", &d.subtitle_languages, "en,en-US,fr", langs_enabled, |o, v| {
-            o.subtitle_languages = v
+        group_title(ui, p, "Subtitles");
+        group(ui, p, |ui, g| {
+            self.opt_switch(ui, g, p, "Save subtitle files", None, d.write_subtitles, |o, v| o.write_subtitles = v);
+            self.opt_switch(
+                ui,
+                g,
+                p,
+                "Include automatic subtitles",
+                Some("Machine-generated captions."),
+                d.auto_subtitles,
+                |o, v| o.auto_subtitles = v,
+            );
+            self.opt_switch(ui, g, p, "Put subtitles inside the video", None, d.embed_subtitles, |o, v| o.embed_subtitles = v);
+            if d.write_subtitles || d.auto_subtitles || d.embed_subtitles {
+                self.opt_text(
+                    ui,
+                    g,
+                    p,
+                    "Languages",
+                    Some("Comma-separated language codes."),
+                    &d.subtitle_languages,
+                    "en,fr",
+                    |o, v| o.subtitle_languages = v,
+                );
+            }
         });
-
-        section_title(ui, p, "Metadata", false);
-        self.default_toggle(ui, p, d.embed_thumbnail, "Embed thumbnail", |o, v| o.embed_thumbnail = v);
-        self.default_toggle(ui, p, d.embed_metadata, "Embed metadata", |o, v| o.embed_metadata = v);
-        self.default_toggle(ui, p, d.embed_chapters, "Embed chapter markers", |o, v| o.embed_chapters = v);
-        self.default_toggle(ui, p, d.sponsor_block_remove, "Remove sponsors (SponsorBlock)", |o, v| o.sponsor_block_remove = v);
-        self.default_toggle(ui, p, d.split_by_chapters, "Split output by chapters", |o, v| o.split_by_chapters = v);
-
-        section_title(ui, p, "Save alongside", false);
-        self.default_toggle(ui, p, d.write_thumbnail, "Keep raw thumbnail file", |o, v| o.write_thumbnail = v);
-        self.default_toggle(ui, p, d.write_description, "Save description", |o, v| o.write_description = v);
-        self.default_toggle(ui, p, d.write_info_json, "Save .info.json", |o, v| o.write_info_json = v);
+        group_title(ui, p, "Chapters");
+        group(ui, p, |ui, g| {
+            self.opt_switch(ui, g, p, "Add chapter markers", None, d.embed_chapters, |o, v| o.embed_chapters = v);
+            self.opt_switch(ui, g, p, "Save each chapter as its own file", None, d.split_by_chapters, |o, v| {
+                o.split_by_chapters = v
+            });
+        });
+        group_title(ui, p, "Also save");
+        group(ui, p, |ui, g| {
+            self.opt_switch(ui, g, p, "Thumbnail image", None, d.write_thumbnail, |o, v| o.write_thumbnail = v);
+            self.opt_switch(ui, g, p, "Description", None, d.write_description, |o, v| o.write_description = v);
+            self.opt_switch(ui, g, p, "Video information (.info.json)", None, d.write_info_json, |o, v| o.write_info_json = v);
+        });
     }
 
-    fn network_pane(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
+    fn network_page(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
+        page_header(ui, p, "Network & Limits", "Connection speed, download filters and extra yt-dlp options.");
         let d = view.prefs.defaults.clone();
-        section_title(ui, p, "Speed & reliability", true);
-        settings_row(ui, p, "Concurrent fragments", |ui| {
-            let mut v = d.concurrent_fragments;
-            if ui.add(DragValue::new(&mut v).range(1..=16)).changed() {
-                self.set_default(move |o| o.concurrent_fragments = v);
-            }
+        group_title(ui, p, "Connection");
+        group(ui, p, |ui, g| {
+            self.opt_number(
+                ui,
+                g,
+                "Parallel connections",
+                Some("Pieces downloaded at once per video."),
+                d.concurrent_fragments,
+                1..=16,
+                |o, v| o.concurrent_fragments = v,
+            );
+            self.opt_text(
+                ui,
+                g,
+                p,
+                "Speed limit",
+                Some("e.g. 4M for 4 MB/s. Empty means no limit."),
+                &d.rate_limit,
+                "No limit",
+                |o, v| o.rate_limit = v,
+            );
+            self.opt_number(ui, g, "Retries", Some("How often to retry a failed download."), d.retries, 0..=50, |o, v| {
+                o.retries = v
+            });
+            self.opt_text(ui, g, p, "Proxy", None, &d.proxy, "socks5://host:port", |o, v| o.proxy = v);
         });
-        self.default_text(ui, p, "Rate limit", &d.rate_limit, "4M", true, |o, v| o.rate_limit = v);
-        settings_row(ui, p, "Retries", |ui| {
-            let mut v = d.retries;
-            if ui.add(DragValue::new(&mut v).range(0..=50)).changed() {
-                self.set_default(move |o| o.retries = v);
-            }
+        group_title(ui, p, "Only download when");
+        group(ui, p, |ui, g| {
+            self.opt_text(ui, g, p, "File is at least", None, &d.min_filesize, "e.g. 50M", |o, v| o.min_filesize = v);
+            self.opt_text(ui, g, p, "File is at most", None, &d.max_filesize, "e.g. 500M", |o, v| o.max_filesize = v);
+            self.opt_text(ui, g, p, "Uploaded after", None, &d.date_after, "YYYYMMDD", |o, v| o.date_after = v);
+            self.opt_text(ui, g, p, "Uploaded before", None, &d.date_before, "YYYYMMDD", |o, v| o.date_before = v);
+            self.opt_text(ui, g, p, "Suitable for age", None, &d.age_limit, "Any age", |o, v| o.age_limit = v);
         });
-        self.default_text(ui, p, "Proxy", &d.proxy, "socks5://user:pass@host:port", true, |o, v| o.proxy = v);
-
-        section_title(ui, p, "Filters", false);
-        self.default_text(ui, p, "Min filesize", &d.min_filesize, "50M", true, |o, v| o.min_filesize = v);
-        self.default_text(ui, p, "Max filesize", &d.max_filesize, "500M", true, |o, v| o.max_filesize = v);
-        self.default_text(ui, p, "Date after", &d.date_after, "YYYYMMDD", true, |o, v| o.date_after = v);
-        self.default_text(ui, p, "Date before", &d.date_before, "YYYYMMDD", true, |o, v| o.date_before = v);
-        self.default_text(ui, p, "Age limit", &d.age_limit, "", true, |o, v| o.age_limit = v);
-
-        section_title(ui, p, "Time range (clip)", false);
-        self.default_text(ui, p, "Start", &d.limit_start, "00:01:30", true, |o, v| o.limit_start = v);
-        self.default_text(ui, p, "End", &d.limit_end, "00:03:00 or inf", true, |o, v| o.limit_end = v);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            hint(ui, p, "Uses");
-            ui.label(RichText::new("--download-sections").monospace().size(11.0).color(p.code_text).background_color(p.code_bg));
-            hint(ui, p, "to download only the specified range.");
+        group_title(ui, p, "Save only part of a video");
+        group(ui, p, |ui, g| {
+            self.opt_text(ui, g, p, "Start at", None, &d.limit_start, "00:01:30", |o, v| o.limit_start = v);
+            self.opt_text(ui, g, p, "End at", None, &d.limit_end, "00:03:00", |o, v| o.limit_end = v);
+        });
+        group_title(ui, p, "Extra options");
+        group(ui, p, |ui, g| {
+            self.opt_text(
+                ui,
+                g,
+                p,
+                "Additional yt-dlp arguments",
+                Some("Passed to yt-dlp as-is."),
+                &d.custom_args,
+                "--flag value",
+                |o, v| o.custom_args = v,
+            );
         });
     }
 
-    fn about_pane(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
+    fn about_page(&mut self, ui: &mut Ui, p: &Palette, view: &View, advanced: bool) {
         let u = &view.app_update;
+        ui.add_space(12.0);
         ui.vertical_centered(|ui| {
-            ui.add(egui::Image::new(icons::app_icon()).fit_to_exact_size(vec2(72.0, 72.0)).corner_radius(16.0));
-            ui.label(RichText::new("Airfetch").font(egui::FontId::new(22.0, bold())));
-            hint(ui, p, "Cross-platform video & audio downloader.");
+            ui.add(egui::Image::new(icons::app_icon()).fit_to_exact_size(Vec2::splat(80.0)).corner_radius(18.0));
+            ui.add_space(10.0);
+            ui.label(RichText::new("Airfetch").font(FontId::new(22.0, bold())).color(p.text));
+            ui.add_space(2.0);
+            ui.label(RichText::new(format!("Version {}", u.current_version)).size(12.5).color(p.text_dim));
         });
-        ui.add_space(10.0);
-        let kv = |ui: &mut Ui, k: &str, v: &str| {
-            settings_row(ui, p, k, |ui| code_box(ui, p, if v.is_empty() { "—" } else { v }, FIELD_W));
-        };
-        kv(ui, "App version", &u.current_version);
-        kv(ui, "Engine", view.ytdlp_path.as_deref().unwrap_or(""));
-        kv(ui, "Engine version", &view.ytdlp_version);
-        kv(ui, "Platform", crate::core::platform());
-
-        ui.add_space(10.0);
+        ui.add_space(22.0);
         let (checking, downloading, downloaded) = (
             u.status == AppUpdateStatus::Checking,
             u.status == AppUpdateStatus::Downloading,
             u.status == AppUpdateStatus::Downloaded,
         );
-        let percent = u.progress.percent.round();
         let status = match u.status {
-            AppUpdateStatus::Checking => "Checking…".to_string(),
-            AppUpdateStatus::Downloading => format!("Downloading v{}… {percent}%", u.latest_version),
-            AppUpdateStatus::Downloaded => format!("v{} downloaded — restart to install", u.latest_version),
-            AppUpdateStatus::UpToDate => "You're on the latest version".to_string(),
-            AppUpdateStatus::Error => format!("Couldn't update: {}", u.error),
-            AppUpdateStatus::Idle => String::new(),
+            AppUpdateStatus::Checking => "Checking for updates…".to_string(),
+            AppUpdateStatus::Downloading => format!("Downloading version {}… {}%", u.latest_version, u.progress.percent.round()),
+            AppUpdateStatus::Downloaded => format!("Version {} is ready to install.", u.latest_version),
+            AppUpdateStatus::UpToDate => "You have the latest version.".to_string(),
+            AppUpdateStatus::Error => format!("Couldn't check for updates: {}", u.error),
+            AppUpdateStatus::Idle => "Airfetch checks for updates automatically.".to_string(),
         };
-        ui.horizontal_wrapped(|ui| {
-            let label = if checking {
-                "Checking…"
-            } else if downloading {
-                "Downloading…"
-            } else {
-                "Check for updates"
-            };
-            if button(ui, p, label, BtnKind::Normal, !(checking || downloading)).clicked() {
-                self.push(|a| a.core.lock().check_app_update());
-            }
-            if downloaded
-                && button(ui, p, &format!("Restart and install v{}", u.latest_version), BtnKind::Primary, true).clicked()
-            {
-                self.push(|a| crate::core::app_update::install(a.core));
-            }
-            if !status.is_empty() {
-                let color = if u.status == AppUpdateStatus::Error {
-                    p.red
-                } else if downloading || downloaded {
-                    p.accent
-                } else {
-                    p.text_dim
-                };
-                ui.label(RichText::new(status).size(12.0).color(color));
-            }
+        let latest = u.latest_version.clone();
+        group(ui, p, |ui, g| {
+            g.row(ui, "Updates", Some(&status), |ui| {
+                if downloaded {
+                    if pill_button(ui, p, None, &format!("Restart to Update to {latest}"), BtnKind::Primary, true, 28.0).clicked()
+                    {
+                        self.push(|a| crate::core::app_update::install(a.core));
+                    }
+                } else if pill_button(ui, p, None, "Check Now", BtnKind::Normal, !(checking || downloading), 28.0).clicked() {
+                    self.push(|a| a.core.lock().check_app_update());
+                }
+            });
+            let engine = if view.ytdlp_version.is_empty() { "Not installed".to_string() } else { view.ytdlp_version.clone() };
+            let engine_caption =
+                if advanced { view.ytdlp_path.clone() } else { Some("Powered by yt-dlp. Updated automatically.".into()) };
+            g.row(ui, "Download engine", engine_caption.as_deref(), |ui| {
+                ui.label(RichText::new(engine).size(12.5).color(p.text_dim));
+            });
         });
     }
 }
 
-fn tab_button(ui: &mut Ui, p: &Palette, label: &str, icon: &str, active: bool) -> egui::Response {
-    let font = egui::FontId::proportional(12.0);
-    let g = ui.painter().layout_no_wrap(label.to_string(), font, p.text);
-    let size = vec2(10.0 + 14.0 + 6.0 + g.size().x + 10.0, 26.0);
-    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+fn sidebar_item(ui: &mut Ui, p: &Palette, label: &str, icon: &str, active: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, label));
+    let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     let fill = if active {
-        p.bg3
+        p.accent.gamma_multiply(0.16)
     } else if resp.hovered() {
         p.subtle_hover
     } else {
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(rect, 7.0, fill);
-    let color = if active || resp.hovered() { p.text } else { p.text_dim };
-    icons::paint(ui, icon, egui::Rect::from_min_size(rect.min + vec2(10.0, 6.0), egui::Vec2::splat(14.0)), color);
-    ui.painter().galley(rect.min + vec2(30.0, (26.0 - g.size().y) / 2.0), g, color);
+    let icon_color = if active { p.accent } else { p.text_dim };
+    icons::paint(ui, icon, Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 8.0), Vec2::splat(16.0)), icon_color);
+    let font = if active { semibold_size(13.0) } else { FontId::proportional(13.0) };
+    ui.painter().text(pos2(rect.left() + 36.0, rect.center().y), egui::Align2::LEFT_CENTER, label, font, p.text);
     resp
 }

@@ -54,6 +54,11 @@ a key pair once with `cargo packager signer generate`, then build with
 - `src/ui/` — the egui front end: toolbar and project switcher, the
   virtualised job/history list with blurred-thumbnail progress backdrops,
   settings and onboarding sheets.
+- `src/core/browsers.rs` — finds installed browsers (app and profile folders
+  only, never cookies) so setup can suggest the one used most recently.
+- Settings show everyday choices by default. **Advanced options** (saved in
+  prefs) reveals file naming, formats, subtitles, network limits and extra
+  yt-dlp arguments.
 - `assets/` — app and browser icons; `build/` — packaging icons.
 
 State lives in `prefs.json` in the same folder the Electron build used

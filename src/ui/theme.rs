@@ -26,8 +26,6 @@ pub struct Palette {
     pub primary_disabled: Color32,
     pub primary_disabled_text: Color32,
     pub scrim: Color32,
-    pub code_bg: Color32,
-    pub code_text: Color32,
 }
 
 const fn hex(rgb: u32) -> Color32 {
@@ -50,7 +48,7 @@ impl Palette {
             text: hex(0xebebed),
             text_dim: hex(0xa0a0a6),
             text_quiet: hex(0x6e6e75),
-            accent: hex(0x0a84ff),
+            accent: hex(0xff006e),
             green: hex(0x32d74b),
             orange: hex(0xff9f0a),
             red: hex(0xff453a),
@@ -59,12 +57,10 @@ impl Palette {
             pressed: hex(0x3d3d44),
             selected: hex(0x4a4a50),
             subtle_hover: rgba(255, 255, 255, 0.06),
-            primary_hover: hex(0x1a94ff),
-            primary_disabled: hex(0x224a79),
-            primary_disabled_text: hex(0x89a5c9),
+            primary_hover: hex(0xff2e88),
+            primary_disabled: hex(0x38383e),
+            primary_disabled_text: hex(0x7a7a82),
             scrim: rgba(0, 0, 0, 0.55),
-            code_bg: rgba(0, 0, 0, 0.3),
-            code_text: hex(0xc0c0c5),
         }
     }
 
@@ -79,7 +75,7 @@ impl Palette {
             text: hex(0x1d1d20),
             text_dim: hex(0x606068),
             text_quiet: hex(0x76767e),
-            accent: hex(0x0068d9),
+            accent: hex(0xe0005f),
             green: hex(0x197a30),
             orange: hex(0x975000),
             red: hex(0xc52b23),
@@ -88,12 +84,10 @@ impl Palette {
             pressed: hex(0xcfcfd6),
             selected: hex(0xffffff),
             subtle_hover: rgba(0, 0, 0, 0.06),
-            primary_hover: hex(0x005abe),
-            primary_disabled: hex(0xd5e5f7),
-            primary_disabled_text: hex(0x526b87),
+            primary_hover: hex(0xc70054),
+            primary_disabled: hex(0xe2e2e7),
+            primary_disabled_text: hex(0x8e8e95),
             scrim: rgba(0, 0, 0, 0.22),
-            code_bg: hex(0xf0f0f3),
-            code_text: hex(0x414149),
         }
     }
 
@@ -190,7 +184,7 @@ pub fn visuals(p: &Palette) -> egui::Visuals {
     v.extreme_bg_color = p.bg3;
     v.faint_bg_color = p.bg3;
     v.override_text_color = Some(p.text);
-    v.selection.bg_fill = p.accent;
+    v.selection.bg_fill = p.accent.gamma_multiply(0.45);
     v.selection.stroke = egui::Stroke::new(1.0, Color32::WHITE);
     v.hyperlink_color = p.accent;
     let w = &mut v.widgets;

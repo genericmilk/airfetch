@@ -27,17 +27,21 @@ use view::View;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     General,
-    Cookies,
-    Format,
-    Processing,
+    Downloads,
+    Browser,
+    /// Advanced: subtitles, chapters, side files.
+    Files,
+    /// Advanced: connection, filters, extra arguments.
     Network,
     About,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OnboardingPhase {
-    Install,
+    /// Welcome; the download engine installs in the background.
+    Welcome,
     Browser,
+    Done,
 }
 
 /// Renderer-local UI state that resets on relaunch (the Vue `ui` store).
@@ -58,6 +62,9 @@ pub struct UiState {
     pub safari: Option<(String, SafariAccess)>,
     pub safari_recheck: bool,
     pub was_focused: bool,
+    /// Browsers found on this computer (detected once, on demand).
+    pub detected_browsers: Option<Vec<crate::core::browsers::InstalledBrowser>>,
+    pub show_all_browsers: bool,
 }
 
 impl Default for UiState {
@@ -66,7 +73,7 @@ impl Default for UiState {
             search_text: String::new(),
             settings_open: false,
             active_tab: Tab::General,
-            onboarding_phase: OnboardingPhase::Install,
+            onboarding_phase: OnboardingPhase::Welcome,
             onboarding_selection: None,
             onboarding_custom_path: String::new(),
             onboarding_initialised: false,
@@ -78,6 +85,8 @@ impl Default for UiState {
             safari: None,
             safari_recheck: false,
             was_focused: true,
+            detected_browsers: None,
+            show_all_browsers: false,
         }
     }
 }
