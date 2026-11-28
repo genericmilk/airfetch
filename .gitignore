@@ -1,9 +1,6 @@
-node_modules/
-.build/
-dist/
-out/
+/target/
+/dist/
 .DS_Store
 *.log
-npm-debug.log*
 .env
 .env.local
