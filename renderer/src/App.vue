@@ -32,6 +32,20 @@ function onKeyDown(e) {
       pasteAndDownload();
     }
   }
+  // ⌘1–⌘9 switches projects. Explicitly ignore when typing — unlike ⌘V
+  // there's no input-safe interpretation, so typing a digit must win.
+  if (cmd && /^[1-9]$/.test(e.key)) {
+    const t = e.target;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    if (!typing) {
+      const idx = parseInt(e.key, 10) - 1;
+      const p = (state.projects || [])[idx];
+      if (p && p.id !== state.activeProjectId) {
+        e.preventDefault();
+        api.switchProject(p.id);
+      }
+    }
+  }
   if (cmd && e.key === ',') {
     e.preventDefault();
     ui.settingsOpen = true;

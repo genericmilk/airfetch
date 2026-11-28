@@ -24,7 +24,7 @@ function mainContext({ files = {}, packaged = true } = {}) {
       return { async close() { opened.pop(); } };
     },
   };
-  const app = { isPackaged: packaged, getPath: () => '/data', whenReady: () => ({ then() {} }), on() {} };
+  const app = { isPackaged: packaged, getPath: () => '/data', getVersion: () => '0.0.0-test', whenReady: () => ({ then() {} }), on() {} };
   const sandbox = {
     require(id) {
       if (id === 'electron') return { app, ipcMain: { handle() {} } };
@@ -117,4 +117,66 @@ test('renderer keeps readiness updates arriving during the initial snapshot requ
   await loading;
   assert.equal(state.ytdlpPath, '/ready/yt-dlp');
   delete global.window;
+});
+test('fresh launch migrates legacy history and folder into a Default project', () => {
+  const { Manager } = mainContext();
+  const m = new Manager();
+  m.broadcast = () => {};
+  assert.equal(m.prefs.projects.length, 1);
+  assert.equal(m.prefs.projects[0].name, 'Default');
+  assert.equal(m.prefs.activeProjectId, m.prefs.projects[0].id);
+  assert.equal(m.prefs.defaults.outputDirectory, undefined);
+});
+
+test('jobs and history stay scoped to the project that owns them', () => {
+  const { Manager } = mainContext();
+  const m = new Manager();
+  m.broadcast = () => {};
+  m.ytdlpPath = '/data/bin/yt-dlp';
+  const first = m.prefs.projects[0].id;
+  m.start('https://example.com/a');
+  const second = m.createProject('Second');
+  assert.equal(m.prefs.activeProjectId, second);
+  // The first project's job keeps running but is hidden from the snapshot.
+  assert.equal(m.jobs.length, 1);
+  assert.equal(m.snapshot().jobs.length, 0);
+  m.start('https://example.com/b');
+  assert.equal(m.snapshot().jobs.length, 1);
+  assert.equal(m.snapshot().jobs[0].projectId, second);
+  // Finishing files history into the owning project, not the active one.
+  const jobB = m.jobs.find(j => j.projectId === second);
+  jobB.filePath = '/tmp/b.mp4';
+  jobB.status = 'finished';
+  jobB.finishedAt = new Date().toISOString();
+  m.moveToHistory(jobB.id);
+  assert.equal(m.snapshot().history.length, 1);
+  assert.equal(m.switchProject(first), true);
+  assert.equal(m.snapshot().history.length, 0);
+  assert.equal(m.snapshot().jobs.length, 1);
+  assert.equal(m.snapshot().jobs[0].projectId, first);
+});
+
+test('project rename sanitizes and delete guards live downloads', () => {
+  const { Manager } = mainContext();
+  const m = new Manager();
+  m.broadcast = () => {};
+  m.ytdlpPath = '/data/bin/yt-dlp';
+  const first = m.prefs.projects[0].id;
+  const second = m.createProject('Second');
+  assert.equal(m.renameProject(second, '  a/b\\c  '), true);
+  assert.equal(m.prefs.projects.find(p => p.id === second).name, 'abc');
+  assert.equal(m.renameProject(second, '   '), false);
+  m.switchProject(first);
+  m.start('https://example.com/a');
+  // Sole remaining project and one with a live job both refuse deletion.
+  assert.equal(m.deleteProject(first), false);
+  m.switchProject(second);
+  assert.equal(m.deleteProject(first), false);
+  const job = m.jobs.find(j => j.projectId === first);
+  job.status = 'cancelled';
+  job.finishedAt = new Date().toISOString();
+  m.moveToHistory(job.id);
+  assert.equal(m.deleteProject(first), true);
+  assert.equal(m.prefs.projects.length, 1);
+  assert.equal(m.prefs.activeProjectId, second);
 });

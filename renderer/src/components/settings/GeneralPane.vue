@@ -1,7 +1,7 @@
 <script setup>
 import SettingsRow from './SettingsRow.vue';
 import Toggle from '../Toggle.vue';
-import { state, api } from '../../store.js';
+import { state, api, activeProject } from '../../store.js';
 import { bindDefault, bindPref } from '../../bindings.js';
 
 const outputTemplate = bindDefault('outputTemplate');
@@ -11,18 +11,18 @@ const playlistItems = bindDefault('playlistItems');
 const notifyOnComplete = bindPref('notifyOnComplete');
 
 async function chooseFolder() {
-  const p = await api.chooseFolder(state.prefs.defaults.outputDirectory);
-  if (p) api.setDefaults({ outputDirectory: p });
+  const p = await api.chooseFolder(activeProject.value?.outputDirectory);
+  if (p && activeProject.value) api.setProjectFolder(activeProject.value.id, p);
 }
 </script>
 
 <template>
   <section>
-    <h3>Downloads</h3>
     <SettingsRow label="Folder">
-      <code>{{ state.prefs.defaults.outputDirectory || '—' }}</code>
+      <code>{{ activeProject?.outputDirectory || '—' }}</code>
       <button @click="chooseFolder">Choose…</button>
     </SettingsRow>
+    <p class="hint">Each project keeps its own download folder. Switch projects from the titlebar.</p>
     <SettingsRow label="Template">
       <input v-model="outputTemplate" type="text" class="mono" />
     </SettingsRow>

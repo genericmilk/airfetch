@@ -30,8 +30,14 @@ const BIN_PATH = () => path.join(BIN_DIR(), BIN_NAME);
 // next launch so we never replace the binary while it's in use.
 const BIN_UPGRADE_NAME = process.platform === 'win32' ? 'yt-dlp-upgrade.exe' : 'yt-dlp-upgrade';
 const BIN_UPGRADE_PATH = () => path.join(BIN_DIR(), BIN_UPGRADE_NAME);
-const HISTORY_PATH = () => path.join(USER_DATA(), 'history.json');
+const LEGACY_HISTORY_PATH = () => path.join(USER_DATA(), 'history.json');
 const PREFS_PATH = () => path.join(USER_DATA(), 'prefs.json');
+
+// Default download root (~/Downloads/Airfetch). Per-project folders live
+// under here unless the user picks a custom location.
+function defaultDownloadRoot() {
+  return path.join(app.getPath('downloads'), 'Airfetch');
+}
 
 // yt-dlp handles all of these natively via --cookies-from-browser. Each
 // entry also carries a representative user-agent so requests look like
@@ -93,7 +99,7 @@ const DEFAULT_OPTIONS = () => ({
   videoQuality: 'best',
   audioFormat: 'mp3',
   audioQuality: 0,
-  outputDirectory: path.join(app.getPath('downloads'), 'Airfetch'),
+  outputDirectory: defaultDownloadRoot(),
   outputTemplate: '%(title)s [%(id)s].%(ext)s',
   restrictFilenames: false,
   writeSubtitles: false,
@@ -141,6 +147,8 @@ const DEFAULT_PREFS = () => ({
   // single CPU. 4 is a safe default; users can override in prefs.json.
   maxConcurrentDownloads: 4,
   defaults: DEFAULT_OPTIONS(),
+  projects: [],
+  activeProjectId: null,
 });
 
 // ────────────────────────────────────────────────────── arg-builder ───────
@@ -995,14 +1003,66 @@ function cleanupOrphanedArcCookieFiles() {
   }
 }
 
+// ────────────────────────────────────────────────────────────── projects ────
+// Sanitize a project name for display and for use as a folder name.
+function sanitizeProjectName(name) {
+  return (name || '').trim().replace(/[\\/]/g, '').slice(0, 60);
+}
+
+// Normalize stored projects after loading prefs: fill missing fields, drop
+// malformed entries, and guarantee at least one project exists.
+function normalizeProjects(rawProjects, fallbackDir) {
+  const list = [];
+  for (const p of (Array.isArray(rawProjects) ? rawProjects : [])) {
+    if (!p || typeof p !== 'object') continue;
+    list.push({
+      id: p.id || randomUUID(),
+      name: sanitizeProjectName(p.name) || 'Untitled',
+      outputDirectory: p.outputDirectory || fallbackDir,
+      history: Array.isArray(p.history) ? p.history : [],
+    });
+  }
+  if (list.length === 0) {
+    list.push({ id: randomUUID(), name: 'Default', outputDirectory: fallbackDir, history: [] });
+  }
+  return list;
+}
+
 // ──────────────────────────────────────────────────── download manager ────
 class Manager {
   constructor() {
-    this.prefs = { ...DEFAULT_PREFS(), ...loadJSON(PREFS_PATH(), {}) };
+    const rawPrefs = loadJSON(PREFS_PATH(), {});
+    this.prefs = { ...DEFAULT_PREFS(), ...rawPrefs };
     // Merge stored defaults over current defaults so new option keys pick up
     // sensible values when upgrading.
-    this.prefs.defaults = { ...DEFAULT_OPTIONS(), ...(this.prefs.defaults || {}) };
-    this.history = loadJSON(HISTORY_PATH(), []);
+    this.prefs.defaults = { ...DEFAULT_OPTIONS(), ...((rawPrefs.defaults) || {}) };
+    // One-time migration from the pre-projects layout: the single global
+    // history file and defaults.outputDirectory fold into a "Default" project.
+    if (!Array.isArray(rawPrefs.projects) || rawPrefs.projects.length === 0) {
+      const legacyHistory = loadJSON(LEGACY_HISTORY_PATH(), []);
+      this.prefs.projects = [{
+        id: randomUUID(),
+        name: 'Default',
+        outputDirectory: (rawPrefs.defaults && rawPrefs.defaults.outputDirectory) || this.prefs.defaults.outputDirectory,
+        history: Array.isArray(legacyHistory) ? legacyHistory : [],
+      }];
+      this.prefs.activeProjectId = this.prefs.projects[0].id;
+      try { fs.unlinkSync(LEGACY_HISTORY_PATH()); } catch { /* already gone */ }
+      this.savePrefs();
+    } else {
+      this.prefs.projects = normalizeProjects(rawPrefs.projects, this.prefs.defaults.outputDirectory);
+      if (!this.prefs.projects.some(p => p.id === this.prefs.activeProjectId)) {
+        this.prefs.activeProjectId = this.prefs.projects[0].id;
+      }
+      // Persist the normalized shape (filled ids, repaired active id) so a
+      // malformed prefs.json heals on first launch instead of every launch.
+      if (JSON.stringify(this.prefs.projects) !== JSON.stringify(rawPrefs.projects) ||
+          this.prefs.activeProjectId !== rawPrefs.activeProjectId) {
+        this.savePrefs();
+      }
+    }
+    // The download folder now lives on the project; drop the legacy global.
+    delete this.prefs.defaults.outputDirectory;
     this.jobs = [];
     // Monotonic ordering stamp. Bumped on job creation and on every real
     // status change so the renderer can float the most-recently-changed job
@@ -1064,8 +1124,9 @@ class Manager {
   }
 
   ensureOutputDir() {
-    const dir = this.prefs.defaults.outputDirectory;
-    if (dir) { try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ } }
+    for (const p of this.prefs.projects || []) {
+      if (p.outputDirectory) { try { fs.mkdirSync(p.outputDirectory, { recursive: true }); } catch { /* ignore */ } }
+    }
   }
 
   // Pre-export Arc's cookie jar in the background so the first download spawns
@@ -1080,10 +1141,30 @@ class Manager {
   }
 
   snapshot() {
+    // Only the active project's jobs/history cross the bridge — other
+    // projects' downloads keep running, but their rows aren't visible.
+    const active = this.activeProject();
+    const activeId = active ? active.id : null;
+    const liveCounts = new Map();
+    for (const j of this.jobs) {
+      if (!isTerminal(j.status)) liveCounts.set(j.projectId, (liveCounts.get(j.projectId) || 0) + 1);
+    }
+    // prefs.projects would duplicate every history on each tick — the
+    // top-level projects array carries the lightweight metadata instead.
+    const prefsRest = { ...this.prefs };
+    delete prefsRest.projects;
     return {
-      jobs: this.jobs,
-      history: this.history,
-      prefs: this.prefs,
+      jobs: this.jobs.filter(j => j.projectId === activeId),
+      history: active ? (active.history || []) : [],
+      projects: (this.prefs.projects || []).map(p => ({
+        id: p.id,
+        name: p.name,
+        outputDirectory: p.outputDirectory,
+        jobCount: liveCounts.get(p.id) || 0,
+        historyCount: (p.history || []).length,
+      })),
+      activeProjectId: activeId,
+      prefs: prefsRest,
       ytdlpPath: this.ytdlpPath,
       ytdlpVersion: this.ytdlpVersion,
       // Mirrors Swift's YTDLPInstaller.isInstalled — true only when our own
@@ -1130,12 +1211,14 @@ class Manager {
   }
 
   savePrefs() { saveJSON(PREFS_PATH(), this.prefs); }
-  saveHistory() { saveJSON(HISTORY_PATH(), this.history); }
 
   updatePrefs(patch) {
     this.prefs = { ...this.prefs, ...patch };
     if (patch.defaults) {
       this.prefs.defaults = { ...this.prefs.defaults, ...patch.defaults };
+      // outputDirectory moved to the project — a stale renderer must not
+      // resurrect the global key.
+      delete this.prefs.defaults.outputDirectory;
     }
     this.savePrefs();
     this.ensureOutputDir();
@@ -1145,6 +1228,75 @@ class Manager {
     // so the next download still spawns without the export delay.
     if ('cookiesBrowser' in patch || 'cookiesProfile' in patch) this.warmArcCookies();
     this.broadcast();
+  }
+
+  // ── projects ──────────────────────────────────────────────────────────
+  // Each project owns a download folder and its own history list. Jobs are
+  // tagged with projectId at start() and keep downloading after a switch;
+  // snapshot() only exposes the active project's slice to the renderer.
+  activeProject() {
+    const list = this.prefs.projects || [];
+    return list.find(p => p.id === this.prefs.activeProjectId) || list[0] || null;
+  }
+
+  switchProject(id) {
+    if (!(this.prefs.projects || []).some(p => p.id === id)) return false;
+    this.prefs.activeProjectId = id;
+    this.savePrefs();
+    this.broadcast();
+    return true;
+  }
+
+  createProject(name) {
+    const clean = sanitizeProjectName(name) || 'Untitled';
+    const project = {
+      id: randomUUID(),
+      name: clean,
+      outputDirectory: path.join(defaultDownloadRoot(), clean),
+      history: [],
+    };
+    this.prefs.projects.push(project);
+    this.prefs.activeProjectId = project.id;
+    this.savePrefs();
+    this.ensureOutputDir();
+    this.broadcast();
+    return project.id;
+  }
+
+  renameProject(id, name) {
+    const p = (this.prefs.projects || []).find(x => x.id === id);
+    const clean = sanitizeProjectName(name);
+    if (!p || !clean) return false;
+    p.name = clean;
+    this.savePrefs();
+    this.broadcast();
+    return true;
+  }
+
+  deleteProject(id) {
+    const list = this.prefs.projects || [];
+    if (list.length <= 1) return false;
+    // A project with live downloads can't go — its jobs would be orphaned
+    // from every list. Finished jobs for the deleted project are dropped too
+    // (only active-project terminal jobs are visible), and its history goes
+    // with the project.
+    if (this.jobs.some(j => j.projectId === id && !isTerminal(j.status))) return false;
+    this.jobs = this.jobs.filter(j => j.projectId !== id);
+    this.prefs.projects = list.filter(p => p.id !== id);
+    if (this.prefs.activeProjectId === id) this.prefs.activeProjectId = this.prefs.projects[0].id;
+    this.savePrefs();
+    this.broadcast();
+    return true;
+  }
+
+  setProjectFolder(id, dir) {
+    const p = (this.prefs.projects || []).find(x => x.id === id);
+    if (!p || !dir) return false;
+    p.outputDirectory = dir;
+    this.savePrefs();
+    this.ensureOutputDir();
+    this.broadcast();
+    return true;
   }
 
   setLaunchError(err) {
@@ -1198,9 +1350,12 @@ class Manager {
       this.setLaunchError('Downloader Engine is not installed. Install it from the toolbar.');
       return null;
     }
+    const active = this.activeProject();
     const opts = {
       ...this.prefs.defaults,
       ...(overrideOptions || {}),
+      // The download folder belongs to the project the download starts in.
+      outputDirectory: active ? active.outputDirectory : undefined,
       cookiesFromBrowser: this.prefs.cookiesBrowser,
       cookiesBrowserProfile: this.prefs.cookiesProfile,
     };
@@ -1210,6 +1365,7 @@ class Manager {
     const willQueue = this.runningCount() >= this.concurrencyLimit();
     const job = {
       id: randomUUID(),
+      projectId: active ? active.id : null,
       url: cleaned,
       options: opts,
       status: willQueue ? 'queued' : 'running',
@@ -1404,27 +1560,35 @@ class Manager {
   }
 
   retry(historyId) {
-    const item = this.history.find(h => h.id === historyId);
+    const active = this.activeProject();
+    if (!active) return;
+    const item = (active.history || []).find(h => h.id === historyId);
     if (!item) return;
-    this.history = this.history.filter(h => h.id !== historyId);
-    this.saveHistory();
+    active.history = active.history.filter(h => h.id !== historyId);
+    this.savePrefs();
     this.start(item.url);
   }
 
   removeHistory(id) {
-    this.history = this.history.filter(h => h.id !== id);
-    this.saveHistory();
+    const active = this.activeProject();
+    if (!active) return;
+    active.history = (active.history || []).filter(h => h.id !== id);
+    this.savePrefs();
     this.broadcast();
   }
 
   clearHistory() {
-    this.history = [];
-    this.saveHistory();
+    const active = this.activeProject();
+    if (!active) return;
+    active.history = [];
+    this.savePrefs();
     this.broadcast();
   }
 
   clearFinishedJobs() {
-    this.jobs = this.jobs.filter(j => !isTerminal(j.status));
+    const active = this.activeProject();
+    const activeId = active ? active.id : null;
+    this.jobs = this.jobs.filter(j => !isTerminal(j.status) || j.projectId !== activeId);
     this.broadcast();
   }
 
@@ -1434,16 +1598,20 @@ class Manager {
     const job = this.jobs[idx];
     if (!isTerminal(job.status)) return;
     this.jobs.splice(idx, 1);
+    // File into the project the job started in — it may not be the active
+    // one if the user switched while the download was running.
+    const owner = (this.prefs.projects || []).find(p => p.id === job.projectId) || this.activeProject();
+    if (!owner) return;
     // The current entry (which hasn't been archived yet) becomes the final
     // history item. For non-playlist jobs this is just the single download;
     // for playlists, archivePlaylistEntry has already filed the earlier
     // entries — this one rounds out the set.
     if (job.filePath || !job.isPlaylist || job.completedEntries.length === 0) {
       const item = historyItemFrom(job);
-      this.history = this.history.filter(h => h.id !== item.id);
-      this.history.unshift(item);
+      owner.history = (owner.history || []).filter(h => h.id !== item.id);
+      owner.history.unshift(item);
     }
-    this.saveHistory();
+    this.savePrefs();
   }
 
   onStdout(jobId, raw) {
@@ -1522,9 +1690,12 @@ class Manager {
       fileSizeBytes: filePathSize(job.filePath),
     };
     job.completedEntries.push(entry);
-    this.history = this.history.filter(h => h.id !== entry.id);
-    this.history.unshift(entry);
-    this.saveHistory();
+    const owner = (this.prefs.projects || []).find(p => p.id === job.projectId) || this.activeProject();
+    if (owner) {
+      owner.history = (owner.history || []).filter(h => h.id !== entry.id);
+      owner.history.unshift(entry);
+    }
+    this.savePrefs();
     this.notifyJobFinished(entry);
   }
 
@@ -2123,6 +2294,11 @@ ipcMain.handle('retry', (_e, { historyId }) => manager.retry(historyId));
 ipcMain.handle('removeHistory', (_e, { id }) => manager.removeHistory(id));
 ipcMain.handle('clearHistory', () => manager.clearHistory());
 ipcMain.handle('clearFinishedJobs', () => manager.clearFinishedJobs());
+ipcMain.handle('switchProject', (_e, { id }) => manager.switchProject(id));
+ipcMain.handle('createProject', (_e, { name }) => manager.createProject(name));
+ipcMain.handle('renameProject', (_e, { id, name }) => manager.renameProject(id, name));
+ipcMain.handle('deleteProject', (_e, { id }) => manager.deleteProject(id));
+ipcMain.handle('setProjectFolder', (_e, { id, path: dir }) => manager.setProjectFolder(id, dir));
 
 ipcMain.handle('setPrefs', (_e, { patch }) => manager.updatePrefs(patch));
 ipcMain.handle('setDefaults', (_e, { patch }) => manager.updatePrefs({ defaults: { ...manager.prefs.defaults, ...patch } }));
@@ -2144,13 +2320,14 @@ ipcMain.handle('openFile', async (_e, { path: p }) => {
   return null;
 });
 ipcMain.handle('openOutputDir', () => {
-  const dir = manager.prefs.defaults.outputDirectory;
-  if (dir) shell.openPath(dir);
+  const active = manager.activeProject();
+  if (active && active.outputDirectory) shell.openPath(active.outputDirectory);
 });
 ipcMain.handle('chooseFolder', async (_e, { initial } = {}) => {
+  const active = manager.activeProject();
   const res = await dialog.showOpenDialog({
     properties: ['openDirectory', 'createDirectory'],
-    defaultPath: initial || manager.prefs.defaults.outputDirectory,
+    defaultPath: initial || (active && active.outputDirectory),
   });
   return res.canceled ? null : res.filePaths[0];
 });
@@ -2173,6 +2350,8 @@ ipcMain.handle('fileExists', (_e, { path: p }) => {
 });
 ipcMain.handle('buildCommandPreview', (_e, { options }) => {
   const o = { ...(options || manager.prefs.defaults) };
+  const active = manager.activeProject();
+  if (active && active.outputDirectory) o.outputDirectory = active.outputDirectory;
   o._impersonate = chooseImpersonate(o, impersonateTargetsSync(manager.ytdlpPath));
   const args = buildArguments(o, ['<URL>']);
   return ['yt-dlp', ...args].map(a =>

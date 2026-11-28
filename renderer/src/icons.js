@@ -28,4 +28,6 @@ export const ICONS = {
   clock:    '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   check:    '<path d="m5 12 5 5 9-11"/>',
   retry:    '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v6h-6"/>',
+  chevron:  '<path d="m6 9 6 6 6-6"/>',
+  pencil:   '<path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
 };

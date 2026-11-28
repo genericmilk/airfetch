@@ -2,8 +2,8 @@
 import { computed } from 'vue';
 import IconBtn from './IconBtn.vue';
 import SegmentedControl from './SegmentedControl.vue';
+import ProjectSwitcher from './ProjectSwitcher.vue';
 import { state, ui, api } from '../store.js';
-
 const MODE_OPTIONS = [
   { value: 'video', label: 'Video', icon: 'film' },
   { value: 'audio', label: 'Audio', icon: 'music' },
@@ -42,7 +42,9 @@ function openSettings() {
       <IconBtn icon="folder" title="Open download folder" @click="api.openOutputDir()" />
       <IconBtn icon="gear" :title="`Preferences (${prefsShortcut})`" @click="openSettings" />
     </div>
-    <div class="toolbar-title">Airfetch</div>
+    <div class="toolbar-center">
+      <ProjectSwitcher />
+    </div>
     <div class="toolbar-right">
       <SegmentedControl
         :model-value="state.prefs.defaults.mode"

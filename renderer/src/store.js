@@ -33,6 +33,8 @@ export const api = new Proxy({}, {
 export const state = reactive({
   jobs: [],
   history: [],
+  projects: [],
+  activeProjectId: null,
   prefs: { defaults: {}, cookiesBrowser: 'safari', cookiesProfile: '', onboardingCompleted: false },
   ytdlpPath: null,
   ytdlpVersion: '',
@@ -67,6 +69,7 @@ export const ui = reactive({
   onboardingInitialised: false,
   installKicked: false,
   contextMenu: { open: false, x: 0, y: 0, items: [] },
+  projectMenuOpen: false,
 });
 
 export async function bootstrap() {
@@ -93,7 +96,7 @@ export async function bootstrap() {
 function applyState(s) {
   for (const key of Object.keys(s)) {
     const next = s[key];
-    if (key === 'jobs' || key === 'history') {
+    if (key === 'jobs' || key === 'history' || key === 'projects') {
       mergeArrayById(state[key], next);
     } else if (next && typeof next === 'object' && !Array.isArray(next)) {
       if (!state[key] || typeof state[key] !== 'object') state[key] = {};
@@ -155,6 +158,12 @@ export const filteredHistory = computed(() => {
   }
   return items;
 });
+
+// The project shown in the titlebar dropdown. Falls back to the first
+// project so templates never render an empty name before state lands.
+export const activeProject = computed(() =>
+  (state.projects || []).find(p => p.id === state.activeProjectId) || (state.projects || [])[0] || null
+);
 
 export function isTerminal(status) {
   return status === 'finished' || status === 'failed' || status === 'cancelled';

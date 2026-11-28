@@ -16,6 +16,11 @@ contextBridge.exposeInMainWorld('airfetch', {
   removeHistory: (id) => invoke('removeHistory', { id }),
   clearHistory: () => invoke('clearHistory'),
   clearFinishedJobs: () => invoke('clearFinishedJobs'),
+  switchProject: (id) => invoke('switchProject', { id }),
+  createProject: (name) => invoke('createProject', { name }),
+  renameProject: (id, name) => invoke('renameProject', { id, name }),
+  deleteProject: (id) => invoke('deleteProject', { id }),
+  setProjectFolder: (id, path) => invoke('setProjectFolder', { id, path }),
 
   setPrefs: (patch) => invoke('setPrefs', { patch }),
   setDefaults: (patch) => invoke('setDefaults', { patch }),
