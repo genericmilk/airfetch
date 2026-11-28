@@ -2,11 +2,11 @@
 # Cut a GitHub release for Airfetch and upload installer artifacts.
 #
 # Usage:
-#   scripts/release.sh                  # release the version in package.json (vX.Y.Z),
+#   scripts/release.sh                  # release the version in Cargo.toml (vX.Y.Z),
 #                                       # using the artifacts already in dist/
-#   scripts/release.sh --build          # run electron-builder for all platforms first
+#   scripts/release.sh --build          # run `cargo packager --release` on this host first
 #   scripts/release.sh --version 0.2.0  # release a specific version (also rewrites
-#                                       # package.json before tagging if it differs)
+#                                       # Cargo.toml before tagging if it differs)
 #   scripts/release.sh --notes-file FILE
 #                                       # use custom release notes; defaults to a
 #                                       # generated changelog from `git log`
@@ -19,13 +19,16 @@
 # • Requires `gh` authenticated against github.com/genericmilk/airfetch.
 # • Requires a clean git working tree on `main` (the tag is cut from HEAD).
 # • If --build is omitted, dist/ must already contain the per-platform artifacts
-#   for the version being released. `npm run dist` produces them.
-# • Cross-platform builds: electron-builder can produce Windows artifacts on
-#   macOS but the local `npm run dist` script targets all three. If you don't
-#   have wine installed for Windows builds, run --build only on macOS where
-#   electron-builder has cross-target support, or build per-platform on the
-#   matching host. The script doesn't care which subset is in dist/ — it
-#   uploads whatever it finds for the version.
+#   for the version being released. `cargo packager --release` produces them.
+# • Build each platform on its own host (macOS: .dmg + .app.tar.gz, Linux:
+#   .AppImage + .deb, Windows: NSIS setup .exe) and copy the outputs into dist/.
+#   The script uploads whatever it finds for the version.
+# • Self-update: set CARGO_PACKAGER_SIGN_PRIVATE_KEY (and _PASSWORD) when
+#   packaging so every updatable artifact gets a .sig, and build with
+#   AIRFETCH_UPDATER_PUBKEY set to the matching public key. The script writes
+#   dist/latest.json from the .sig files; the app reads it from
+#   releases/latest/download/latest.json. Generate a key pair once with
+#   `cargo packager signer generate`.
 
 set -euo pipefail
 
@@ -55,17 +58,13 @@ if ! command -v gh >/dev/null 2>&1; then
   echo "error: 'gh' (GitHub CLI) not found. Install it first." >&2
   exit 1
 fi
-if ! command -v jq >/dev/null 2>&1; then
-  echo "error: 'jq' not found. Install it (brew install jq)." >&2
-  exit 1
-fi
 gh auth status >/dev/null 2>&1 || {
   echo "error: gh is not authenticated. Run 'gh auth login'." >&2
   exit 1
 }
 
 # ── resolve version ───────────────────────────────────────────────────────
-PKG_VERSION="$(jq -r '.version' package.json)"
+PKG_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
 if [[ -n "$VERSION_OVERRIDE" ]]; then
   TARGET_VERSION="${VERSION_OVERRIDE#v}"
 else
@@ -74,19 +73,20 @@ fi
 TAG="v${TARGET_VERSION}"
 
 if [[ "$TARGET_VERSION" != "$PKG_VERSION" ]]; then
-  echo "Updating package.json: $PKG_VERSION → $TARGET_VERSION"
+  echo "Updating Cargo.toml: $PKG_VERSION → $TARGET_VERSION"
   if [[ $DRY_RUN -eq 0 ]]; then
-    tmp="$(mktemp)"
-    jq --arg v "$TARGET_VERSION" '.version = $v' package.json > "$tmp"
-    mv "$tmp" package.json
+    sed -i.bak "0,/^version = \".*\"/s//version = \"$TARGET_VERSION\"/" Cargo.toml 2>/dev/null \
+      || sed -i.bak "1,/^version = /s/^version = \".*\"/version = \"$TARGET_VERSION\"/" Cargo.toml
+    rm -f Cargo.toml.bak
+    cargo update --workspace --offline >/dev/null 2>&1 || true
   fi
 fi
 
 # ── refuse dirty trees and existing tags ──────────────────────────────────
-# We allow a single dirty file: package.json (because the version bump above
-# may have just modified it). Anything else is operator error.
-if ! git diff --quiet -- ':!package.json' || ! git diff --cached --quiet -- ':!package.json'; then
-  echo "error: working tree has unstaged/staged changes outside package.json." >&2
+# We allow Cargo.toml/Cargo.lock to be dirty (the version bump above may have
+# just modified them). Anything else is operator error.
+if ! git diff --quiet -- ':!Cargo.toml' ':!Cargo.lock' || ! git diff --cached --quiet -- ':!Cargo.toml' ':!Cargo.lock'; then
+  echo "error: working tree has unstaged/staged changes outside Cargo.toml/Cargo.lock." >&2
   echo "Commit or stash them before releasing." >&2
   git status --short >&2
   exit 1
@@ -103,39 +103,73 @@ fi
 
 # ── (optional) build ──────────────────────────────────────────────────────
 if [[ $DO_BUILD -eq 1 ]]; then
-  echo "Running 'npm run dist'…"
-  if [[ $DRY_RUN -eq 0 ]]; then npm run dist; fi
+  echo "Running 'cargo packager --release'…"
+  if [[ $DRY_RUN -eq 0 ]]; then
+    if [[ -z "${AIRFETCH_UPDATER_PUBKEY:-}" ]]; then
+      echo "warning: AIRFETCH_UPDATER_PUBKEY is not set; this build won't be able to self-update." >&2
+    fi
+    cargo packager --release
+  fi
 fi
 
 # ── collect artifacts ─────────────────────────────────────────────────────
 DIST_DIR="dist"
 if [[ ! -d "$DIST_DIR" ]]; then
-  echo "error: $DIST_DIR not found. Run with --build or run 'npm run dist' first." >&2
+  echo "error: $DIST_DIR not found. Run with --build or run 'cargo packager --release' first." >&2
   exit 1
 fi
 
-# Patterns we recognise as user-facing installers, plus the electron-updater
-# manifests/blockmaps in case we wire up auto-update later. Globs use the
-# version we're releasing so a stale older build doesn't get attached.
+# cargo-packager names the .app archive without version or arch; give it
+# both so builds from several Macs can share one release.
+ARCH="$(uname -m)"; [[ "$ARCH" == "arm64" ]] && ARCH="aarch64"
+if [[ -f "$DIST_DIR/Airfetch.app.tar.gz" ]]; then
+  run_mv() { if [[ $DRY_RUN -eq 1 ]]; then echo "DRY: mv $1 $2"; else mv "$1" "$2"; fi; }
+  run_mv "$DIST_DIR/Airfetch.app.tar.gz" "$DIST_DIR/Airfetch_${TARGET_VERSION}_${ARCH}.app.tar.gz"
+  [[ -f "$DIST_DIR/Airfetch.app.tar.gz.sig" ]] && \
+    run_mv "$DIST_DIR/Airfetch.app.tar.gz.sig" "$DIST_DIR/Airfetch_${TARGET_VERSION}_${ARCH}.app.tar.gz.sig"
+fi
+
+# User-facing installers, plus the self-update archives and their signatures.
+# Globs use the version being released so a stale older build isn't attached.
 shopt -s nullglob
 ARTIFACTS=(
-  # macOS
-  "$DIST_DIR/Airfetch-${TARGET_VERSION}-arm64.dmg"
-  "$DIST_DIR/Airfetch-${TARGET_VERSION}.dmg"
-  "$DIST_DIR/Airfetch-${TARGET_VERSION}-arm64-mac.zip"
-  "$DIST_DIR/Airfetch-${TARGET_VERSION}-mac.zip"
-  # Windows
-  "$DIST_DIR/Airfetch Setup ${TARGET_VERSION}.exe"
-  "$DIST_DIR/Airfetch ${TARGET_VERSION}.exe"
-  # Linux
-  "$DIST_DIR/Airfetch-${TARGET_VERSION}.AppImage"
-  "$DIST_DIR/airfetch-electron_${TARGET_VERSION}_amd64.deb"
-  # electron-updater manifests
-  "$DIST_DIR/latest.yml"
-  "$DIST_DIR/latest-mac.yml"
-  "$DIST_DIR/latest-linux.yml"
+  "$DIST_DIR"/Airfetch_"${TARGET_VERSION}"_*.dmg
+  "$DIST_DIR"/Airfetch_"${TARGET_VERSION}"_*.app.tar.gz
+  "$DIST_DIR"/airfetch_"${TARGET_VERSION}"_*.AppImage
+  "$DIST_DIR"/airfetch_"${TARGET_VERSION}"_*.deb
+  "$DIST_DIR"/Airfetch_"${TARGET_VERSION}"_*-setup.exe
 )
+SIGS=("$DIST_DIR"/*"${TARGET_VERSION}"*.sig)
 shopt -u nullglob
+
+# ── self-update manifest ─────────────────────────────────────────────────
+# One entry per signed updatable artifact: <os>-<arch> → url/signature/format.
+if [[ ${#SIGS[@]} -gt 0 ]]; then
+  BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+  {
+    printf '{\n  "version": "%s",\n  "pub_date": "%s",\n  "platforms": {' \
+      "$TARGET_VERSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    first=1
+    for sig in "${SIGS[@]}"; do
+      file="${sig%.sig}"; base="$(basename "$file")"
+      case "$base" in
+        *_aarch64.app.tar.gz) key="macos-aarch64"; fmt="app" ;;
+        *_x86_64.app.tar.gz)  key="macos-x86_64";  fmt="app" ;;
+        *.AppImage)           key="linux-x86_64";  fmt="appimage" ;;
+        *-setup.exe)          key="windows-x86_64"; fmt="nsis" ;;
+        *) continue ;;
+      esac
+      [[ $first -eq 1 ]] || printf ','
+      first=0
+      printf '\n    "%s": { "url": "%s/%s", "signature": "%s", "format": "%s" }' \
+        "$key" "$BASE_URL" "$base" "$(tr -d '\n' < "$sig")" "$fmt"
+    done
+    printf '\n  }\n}\n'
+  } > "$DIST_DIR/latest.json"
+  ARTIFACTS+=("$DIST_DIR/latest.json")
+else
+  echo "warning: no .sig files in $DIST_DIR — the release won't offer a self-update." >&2
+fi
 
 EXISTING=()
 for f in "${ARTIFACTS[@]}"; do
@@ -144,7 +178,7 @@ done
 
 if [[ ${#EXISTING[@]} -eq 0 ]]; then
   echo "error: no matching artifacts found in $DIST_DIR for version $TARGET_VERSION." >&2
-  echo "Expected names like Airfetch-${TARGET_VERSION}.dmg / Airfetch Setup ${TARGET_VERSION}.exe." >&2
+  echo "Expected names like Airfetch_${TARGET_VERSION}_aarch64.dmg." >&2
   exit 1
 fi
 
@@ -179,10 +213,9 @@ else
     for f in "${EXISTING[@]}"; do
       base="$(basename "$f")"
       case "$base" in
-        *arm64.dmg)               echo "| macOS (Apple Silicon) | $base |" ;;
-        Airfetch-*.dmg)           echo "| macOS (Intel) | $base |" ;;
-        "Airfetch Setup "*)       echo "| Windows installer | $base |" ;;
-        Airfetch\ *.exe)          echo "| Windows portable | $base |" ;;
+        *_aarch64.dmg)            echo "| macOS (Apple Silicon) | $base |" ;;
+        *_x64.dmg|*_x86_64.dmg)   echo "| macOS (Intel) | $base |" ;;
+        *-setup.exe)              echo "| Windows installer | $base |" ;;
         *.AppImage)               echo "| Linux AppImage | $base |" ;;
         *.deb)                    echo "| Linux .deb | $base |" ;;
         *) ;;
@@ -200,7 +233,7 @@ echo "──────────────"
 
 # ── commit + tag + push ───────────────────────────────────────────────────
 COMMIT_NEEDED=0
-if ! git diff --quiet -- package.json || ! git diff --cached --quiet -- package.json; then
+if ! git diff --quiet -- Cargo.toml Cargo.lock || ! git diff --cached --quiet -- Cargo.toml Cargo.lock; then
   COMMIT_NEEDED=1
 fi
 
@@ -213,7 +246,7 @@ run() {
 }
 
 if [[ $COMMIT_NEEDED -eq 1 ]]; then
-  run git add package.json
+  run git add Cargo.toml Cargo.lock
   run git commit -m "Release ${TAG}"
 fi
 
