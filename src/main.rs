@@ -23,7 +23,11 @@ fn main() -> eframe::Result {
     }
     if cfg!(target_os = "macos") {
         // Hidden title bar with the traffic lights over the toolbar.
-        viewport = viewport.with_fullsize_content_view(true).with_title_shown(false).with_titlebar_shown(false);
+        viewport = viewport
+            .with_fullsize_content_view(true)
+            .with_title_shown(false)
+            .with_titlebar_shown(false)
+            .with_transparent(std::env::var_os("AIRFETCH_NO_BLUR").is_none());
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("Airfetch", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, shared)))))

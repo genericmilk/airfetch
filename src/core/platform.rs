@@ -82,6 +82,17 @@ pub fn read_clipboard() -> String {
     arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()
 }
 
+/// Pick an application (a `.app` on macOS, an `.exe` on Windows).
+pub fn choose_app() -> Option<String> {
+    let mut d = rfd::FileDialog::new().set_title("Choose a browser");
+    if cfg!(target_os = "macos") {
+        d = d.set_directory("/Applications").add_filter("Applications", &["app"]);
+    } else if cfg!(windows) {
+        d = d.add_filter("Programs", &["exe"]);
+    }
+    d.pick_file().map(path_string)
+}
+
 pub fn choose_folder(initial: Option<&str>) -> Option<String> {
     let mut d = rfd::FileDialog::new();
     if let Some(dir) = initial.filter(|s| !s.is_empty()) {

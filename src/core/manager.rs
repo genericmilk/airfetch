@@ -109,6 +109,7 @@ pub struct Manager {
     pub ytdlp_impersonate: BTreeSet<String>,
     pub launch_error: Option<String>,
     pub upgrade_state: UpgradeState,
+    pub engine_check: EngineCheck,
     pub app_update: AppUpdate,
     pub(crate) app_update_notified_for: String,
     pub(crate) staged_app_update: Option<(cargo_packager_updater::Update, Vec<u8>)>,
@@ -381,6 +382,7 @@ impl Manager {
             ytdlp_impersonate: BTreeSet::new(),
             launch_error: None,
             upgrade_state: UpgradeState::default(),
+            engine_check: EngineCheck::Idle,
             app_update: super::app_update::initial_state(),
             app_update_notified_for: String::new(),
             staged_app_update: None,
@@ -680,6 +682,7 @@ impl Manager {
         opts.output_directory = dir;
         opts.cookies_from_browser = self.prefs.cookies_browser.clone();
         opts.cookies_browser_profile = self.prefs.cookies_profile.clone();
+        opts.custom_browser = self.prefs.custom_browsers.iter().find(|b| b.id == self.prefs.cookies_browser).cloned();
         let will_queue = self.at_capacity();
         self.job_seq += 1;
         let job = Job {
@@ -1132,6 +1135,35 @@ impl Manager {
         true
     }
 
+    /// "Check for updates" on the download engine: install the newest
+    /// release right away when it's newer than the one in use.
+    pub fn check_engine_update(&mut self) {
+        if self.upgrade_state.status == UpgradeStatus::Running || self.engine_check == EngineCheck::Checking {
+            return;
+        }
+        let Some(core) = self.core() else { return };
+        self.engine_check = EngineCheck::Checking;
+        self.broadcast();
+        std::thread::spawn(move || {
+            let latest = ytdlp::latest_tag();
+            let mut m = core.lock();
+            match latest {
+                Err(e) => m.engine_check = EngineCheck::Error(e),
+                Ok(tag) => {
+                    let current = m.ytdlp_version.clone();
+                    let managed = m.ytdlp_managed_installed();
+                    if managed && !current.is_empty() && ytdlp::compare_versions(&tag, &current).is_le() {
+                        m.engine_check = EngineCheck::UpToDate(current);
+                    } else {
+                        m.engine_check = EngineCheck::Updating(tag);
+                        m.install_or_upgrade();
+                    }
+                }
+            }
+            m.broadcast();
+        });
+    }
+
     pub fn reset_upgrade_state(&mut self) {
         self.upgrade_state = UpgradeState::default();
         self.broadcast();
@@ -1232,21 +1264,33 @@ fn launch(core: &Shared, job_id: &str) {
             }
         }
     }
-    if browser == "dia" && cfg!(target_os = "macos") {
+    let custom_chromium = {
+        let m = core.lock();
+        m.job_idx(job_id).and_then(|i| m.jobs[i].options.custom_browser.clone()).filter(|cb| {
+            browser.starts_with("custom:")
+                && cb.engine == crate::core::model::BrowserEngine::Chromium
+                && cb.keychain_service.is_some()
+        })
+    };
+    if (browser == "dia" || custom_chromium.is_some()) && cfg!(target_os = "macos") {
         let old = {
             let mut m = core.lock();
             let Some(i) = m.job_idx(job_id) else { return };
             m.jobs[i].options.dia_cookies_file.take()
         };
         cookies::cleanup_cookie_file(old.as_deref());
-        let res = cookies::export_dia_cookies(&profile);
+        let res = match &custom_chromium {
+            Some(cb) => cookies::export_custom_cookies(cb, &profile),
+            None => cookies::export_dia_cookies(&profile),
+        };
+        let label = custom_chromium.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| "Dia".into());
         let mut m = core.lock();
         if let Some(i) = m.job_idx(job_id) {
             match res {
                 Ok(p) => m.jobs[i].options.dia_cookies_file = Some(p),
                 Err(e) => {
-                    log("error", &format!("Dia cookies export failed: {e}"));
-                    m.jobs[i].last_log = format!("Dia cookies unavailable: {e}");
+                    log("error", &format!("{label} cookies export failed: {e}"));
+                    m.jobs[i].last_log = format!("{label} cookies unavailable: {e}");
                     m.broadcast();
                 }
             }

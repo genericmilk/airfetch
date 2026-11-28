@@ -10,9 +10,10 @@ Written in Rust with a native [egui](https://github.com/emilk/egui) UI
 ## Running
 
 ```sh
-scripts/reset.sh --force   # optional: wipe app state for a clean baseline
+scripts/reset.sh --force   # required before launching: start from a clean baseline
 scripts/build.sh           # release build, quits any running copy, launches
 scripts/build.sh --dev     # debug build with verbose logging (AIRFETCH_DEV=1)
+scripts/build.sh --bundle  # launch a local macOS app bundle
 ```
 
 ## Testing

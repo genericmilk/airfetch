@@ -333,6 +333,13 @@ fn write_private(p: &Path, text: &str) -> std::io::Result<()> {
     std::io::Write::write_all(&mut opts.open(p)?, text.as_bytes())
 }
 
+/// Cookies of a user-added Chromium browser (macOS: its own Keychain key).
+pub fn export_custom_cookies(cb: &super::model::CustomBrowser, hint: &str) -> Result<String, String> {
+    let service = cb.keychain_service.clone().unwrap_or_else(|| format!("{} Safe Storage", cb.name));
+    let dir = pick_profile_dir(Some(PathBuf::from(&cb.data_dir)), hint);
+    export_chromium_cookies("custom", &cb.name, &service, dir)
+}
+
 pub fn export_dia_cookies(hint: &str) -> Result<String, String> {
     export_chromium_cookies("dia", "Dia", "Dia Safe Storage", pick_dia_profile_dir(hint))
 }
@@ -378,7 +385,7 @@ pub fn get_arc_cookies_file(hint: &str) -> Result<String, String> {
 }
 
 static ORPHAN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^airfetch-(arc|dia)-(cookies-.*\.txt|.*\.db)$").expect("static regex"));
+    LazyLock::new(|| Regex::new(r"^airfetch-(arc|dia|custom)-(cookies-.*\.txt|.*\.db)$").expect("static regex"));
 
 /// Remove decrypted-cookie temp files left by a crash in an earlier run.
 pub fn cleanup_orphaned_cookie_files() {

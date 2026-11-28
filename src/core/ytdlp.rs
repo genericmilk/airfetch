@@ -135,6 +135,11 @@ fn fetch_latest_release() -> Result<Release, String> {
     }
 }
 
+/// Tag of the newest yt-dlp release on GitHub.
+pub fn latest_tag() -> Result<String, String> {
+    fetch_latest_release()?.tag_name.filter(|t| !t.is_empty()).ok_or_else(|| "GitHub returned no release".to_string())
+}
+
 /// Stream `url` to `dest`, reporting the fraction done when the size is known.
 fn download_to(url: &str, dest: &Path, on_progress: &mut dyn FnMut(f64)) -> Result<(), String> {
     let mut resp = ureq::get(url).header("User-Agent", "Airfetch").call().map_err(|e| match http_status(&e) {

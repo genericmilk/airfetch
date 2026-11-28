@@ -139,6 +139,9 @@ pub struct Options {
     pub dia_cookies_file: Option<String>,
     #[serde(skip)]
     pub skip_browser_cookies: bool,
+    /// The user-added browser behind a `custom:…` cookies choice.
+    #[serde(skip)]
+    pub custom_browser: Option<CustomBrowser>,
 }
 
 impl Options {
@@ -188,6 +191,7 @@ impl Options {
             impersonate: None,
             arc_cookies_file: None,
             dia_cookies_file: None,
+            custom_browser: None,
             skip_browser_cookies: false,
         }
     }
@@ -270,6 +274,10 @@ pub struct Prefs {
     pub projects: Vec<Project>,
     #[serde(rename = "activeProjectId", deserialize_with = "lenient_opt_string")]
     pub active_project_id: Option<String>,
+    /// Browsers the user linked themselves (e.g. a Chromium fork Airfetch
+    /// doesn't know by name). Selected via `cookiesBrowser = "custom:<id>"`.
+    #[serde(rename = "customBrowsers", deserialize_with = "lenient")]
+    pub custom_browsers: Vec<CustomBrowser>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -287,9 +295,37 @@ impl Default for Prefs {
             defaults: Options::default(),
             projects: Vec::new(),
             active_project_id: None,
+            custom_browsers: Vec::new(),
             extra: Map::new(),
         }
     }
+}
+
+/// Engine family of a user-added browser: decides how cookies are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BrowserEngine {
+    #[default]
+    Chromium,
+    Firefox,
+}
+
+/// A browser the user pointed Airfetch at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CustomBrowser {
+    /// `custom:<slug>`, the value stored in `cookiesBrowser`.
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "appPath")]
+    pub app_path: String,
+    pub engine: BrowserEngine,
+    /// Chromium "User Data" folder or Firefox profiles root.
+    #[serde(rename = "dataDir")]
+    pub data_dir: String,
+    /// macOS Keychain entry holding the cookie key (Chromium on macOS).
+    #[serde(rename = "keychainService")]
+    pub keychain_service: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -376,6 +412,18 @@ impl Default for UpgradeState {
     fn default() -> Self {
         Self { status: UpgradeStatus::Idle, progress: 0.0, output: String::new() }
     }
+}
+
+/// Result of "Check for updates" on the download engine.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum EngineCheck {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate(String),
+    /// A newer version was found and is being installed (see `UpgradeState`).
+    Updating(String),
+    Error(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

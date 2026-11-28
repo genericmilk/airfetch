@@ -5,15 +5,14 @@ use egui::{
     Align, Color32, ComboBox, CursorIcon, DragValue, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2, pos2, vec2,
 };
 
-use super::onboarding::{browser_picker, safari_access};
+use super::onboarding::{PickerUse, browser_picker, safari_access};
 use super::theme::{Palette, bold, semibold_size};
 use super::view::View;
 use super::widgets::{
-    BtnKind, Group, IconBtn, group, group_title, icon_btn, page_header, path_chip, pill_button, segmented_labeled, switch,
-    text_input,
+    BtnKind, Group, group, group_title, page_header, path_chip, pill_button, segmented_labeled, switch, text_input,
 };
 use super::{App, OnboardingPhase, Tab, icons};
-use crate::core::model::{AppUpdateStatus, Options, Prefs};
+use crate::core::model::{AppUpdateStatus, EngineCheck, Options, Prefs, UpgradeStatus};
 use crate::core::platform;
 
 const SIDEBAR_W: f32 = 200.0;
@@ -165,7 +164,9 @@ impl App {
         });
     }
 
-    pub fn settings_sheet(&mut self, ctx: &egui::Context, p: &Palette, view: &View) {
+    /// Settings live in their own window (a sheet inside the main window
+    /// when the backend can't open more windows, e.g. in tests).
+    pub fn settings_window(&mut self, ctx: &egui::Context, p: &Palette, view: &View) {
         if !self.ui.settings_open {
             return;
         }
@@ -174,24 +175,53 @@ impl App {
         if !advanced && matches!(self.ui.active_tab, Tab::Files | Tab::Network) {
             self.ui.active_tab = Tab::General;
         }
-        let screen = ctx.content_rect();
-        let size = vec2(780f32.min(screen.width() - 32.0), 580f32.min(screen.height() - 32.0));
-        let frame =
-            egui::Frame::new().fill(p.bg).corner_radius(16.0).stroke(Stroke::new(1.0, p.border_strong)).shadow(egui::Shadow {
-                offset: [0, 18],
-                blur: 50,
-                spread: 0,
-                color: Color32::from_black_alpha(if p.dark { 140 } else { 40 }),
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Airfetch Settings")
+            .with_decorations(true)
+            .with_titlebar_shown(true)
+            .with_title_shown(true)
+            .with_fullsize_content_view(false)
+            .with_inner_size([780.0, 580.0])
+            .with_min_inner_size([640.0, 440.0])
+            .with_resizable(true);
+        let id = egui::ViewportId::from_hash_of("airfetch-settings");
+        ctx.show_viewport_immediate(id, builder, |ui, class| {
+            let close = ui.input_mut(|i| {
+                i.viewport().close_requested()
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                    || i.consume_key(egui::Modifiers::COMMAND, egui::Key::W)
             });
-        egui::Modal::new(egui::Id::unique("settings")).backdrop_color(p.scrim).frame(frame).show(ctx, |ui| {
-            ui.set_width(size.x);
-            ui.set_height(size.y);
-            let full = Rect::from_min_size(ui.max_rect().min, size);
-            let side = Rect::from_min_size(full.min, vec2(SIDEBAR_W, size.y));
+            if close {
+                self.ui.settings_open = false;
+                if class != egui::ViewportClass::EmbeddedWindow {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            let native_theme = if p.dark { egui::SystemTheme::Dark } else { egui::SystemTheme::Light };
+            let current_theme = ui.input(|i| i.raw.system_theme);
+            if self.ui.focus_settings || current_theme != Some(if p.dark { egui::Theme::Dark } else { egui::Theme::Light }) {
+                #[cfg(target_os = "macos")]
+                if class != egui::ViewportClass::EmbeddedWindow {
+                    super::macos::style_settings_window(p.dark);
+                }
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::SetTheme(native_theme));
+            }
+            if self.ui.focus_settings {
+                self.ui.focus_settings = false;
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            let full = if class == egui::ViewportClass::EmbeddedWindow {
+                ui.set_min_size(vec2(780.0, 560.0));
+                Rect::from_min_size(ui.max_rect().min, vec2(780.0, 560.0))
+            } else {
+                ui.max_rect()
+            };
+            ui.painter().rect_filled(full, 0.0, p.bg);
+            let side = Rect::from_min_size(full.min, vec2(SIDEBAR_W, full.height()));
             let content = Rect::from_min_max(pos2(side.right(), full.top()), full.max);
-            ui.painter().rect_filled(side, egui::CornerRadius { nw: 16, sw: 16, ne: 0, se: 0 }, p.chrome);
+            ui.painter().rect_filled(side, 0.0, p.chrome);
             ui.painter().vline(side.right(), side.y_range(), Stroke::new(1.0, p.border));
-            let mut side_ui = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(12.0, 16.0))));
+            let mut side_ui = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(12.0, 14.0))));
             self.settings_sidebar(&mut side_ui, p, advanced);
             let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             self.settings_content(&mut content_ui, p, view);
@@ -202,8 +232,6 @@ impl App {
         let area = ui.max_rect();
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.add_space(4.0);
-        ui.label(RichText::new("Settings").font(FontId::new(17.0, bold())).color(p.text));
-        ui.add_space(12.0);
         for (tab, label, icon) in SIMPLE_TABS {
             if sidebar_item(ui, p, label, icon, self.ui.active_tab == tab).clicked() {
                 self.ui.active_tab = tab;
@@ -261,12 +289,6 @@ impl App {
                 });
             },
         );
-        // Close button over the content's top-right corner.
-        let close = Rect::from_min_size(pos2(rect.right() - 44.0, rect.top() + 12.0), vec2(32.0, 28.0));
-        let mut close_ui = ui.new_child(egui::UiBuilder::new().max_rect(close));
-        if icon_btn(&mut close_ui, p, "x", "Close (Esc)", IconBtn { plain: true, ..Default::default() }).clicked() {
-            self.ui.settings_open = false;
-        }
     }
 
     fn general_page(&mut self, ui: &mut Ui, p: &Palette, view: &View, advanced: bool) {
@@ -448,15 +470,13 @@ impl App {
     }
 
     fn browser_page(&mut self, ui: &mut Ui, p: &Palette, view: &View, advanced: bool) {
-        page_header(
-            ui,
-            p,
-            "Browser",
-            "Use your browser's sign-in to download videos that need an account. Nothing is sent anywhere.",
-        );
+        page_header(ui, p, "Browser", "Choose the browser where you watch videos that need an account.");
         let prefs = &view.prefs;
-        if let Some(id) = browser_picker(self, ui, p, Some(&prefs.cookies_browser)) {
-            self.set_pref(move |pr| pr.cookies_browser = id);
+        if let Some(id) = browser_picker(self, ui, p, Some(&prefs.cookies_browser), view, PickerUse::Settings) {
+            self.set_pref(move |pr| {
+                pr.cookies_browser = id;
+                pr.cookies_profile.clear();
+            });
         }
         if prefs.cookies_browser == "safari" {
             let profile = prefs.cookies_profile.clone();
@@ -647,7 +667,7 @@ impl App {
         };
         let latest = u.latest_version.clone();
         group(ui, p, |ui, g| {
-            g.row(ui, "Updates", Some(&status), |ui| {
+            g.row(ui, "Airfetch updates", Some(&status), |ui| {
                 if downloaded {
                     if pill_button(ui, p, None, &format!("Restart to Update to {latest}"), BtnKind::Primary, true, 28.0).clicked()
                     {
@@ -657,11 +677,27 @@ impl App {
                     self.push(|a| a.core.lock().check_app_update());
                 }
             });
-            let engine = if view.ytdlp_version.is_empty() { "Not installed".to_string() } else { view.ytdlp_version.clone() };
-            let engine_caption =
-                if advanced { view.ytdlp_path.clone() } else { Some("Powered by yt-dlp. Updated automatically.".into()) };
-            g.row(ui, "Download engine", engine_caption.as_deref(), |ui| {
-                ui.label(RichText::new(engine).size(12.5).color(p.text_dim));
+            let version = if view.ytdlp_version.is_empty() { "not installed".to_string() } else { view.ytdlp_version.clone() };
+            let installing = view.upgrade.status == UpgradeStatus::Running;
+            let mut caption = match (&view.engine_check, installing) {
+                (_, true) => format!("Updating… {}%", (view.upgrade.progress * 100.0).round()),
+                (EngineCheck::Checking, _) => "Checking for a newer version…".to_string(),
+                (EngineCheck::UpToDate(v), _) => format!("You have the latest version ({v})."),
+                (EngineCheck::Updating(tag), _) if view.upgrade.status == UpgradeStatus::Success => format!("Updated to {tag}."),
+                (EngineCheck::Updating(_), _) if view.upgrade.status == UpgradeStatus::Failed => {
+                    format!("Couldn't update: {}", view.upgrade.output)
+                }
+                (EngineCheck::Error(e), _) => format!("Couldn't check for updates: {e}"),
+                _ => format!("yt-dlp {version}. Also updates itself in the background."),
+            };
+            if advanced && let Some(path) = &view.ytdlp_path {
+                caption = format!("{caption}\n{path}");
+            }
+            let busy = installing || view.engine_check == EngineCheck::Checking;
+            g.row(ui, "Download engine", Some(&caption), |ui| {
+                if pill_button(ui, p, None, "Check for Updates", BtnKind::Normal, !busy, 28.0).clicked() {
+                    self.push(|a| a.core.lock().check_engine_update());
+                }
             });
         });
     }

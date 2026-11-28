@@ -5,6 +5,8 @@
 //! snapshot borrow (and for dialogs, outside the manager lock).
 
 mod icons;
+#[cfg(target_os = "macos")]
+mod macos;
 mod onboarding;
 mod rows;
 mod settings;
@@ -64,7 +66,14 @@ pub struct UiState {
     pub was_focused: bool,
     /// Browsers found on this computer (detected once, on demand).
     pub detected_browsers: Option<Vec<crate::core::browsers::InstalledBrowser>>,
-    pub show_all_browsers: bool,
+    /// PNG icons of user-added browsers, by app path (None: no icon).
+    pub custom_icons: std::collections::HashMap<String, Option<std::sync::Arc<[u8]>>>,
+    /// Bring the settings window to the front on the next frame.
+    pub focus_settings: bool,
+    /// Browsers found in /Applications that Airfetch doesn't know by name.
+    pub discovered_browsers: Option<Vec<crate::core::model::CustomBrowser>>,
+    /// Error from the last "Add another browser…" attempt.
+    pub add_browser_error: Option<String>,
 }
 
 impl Default for UiState {
@@ -86,7 +95,10 @@ impl Default for UiState {
             safari_recheck: false,
             was_focused: true,
             detected_browsers: None,
-            show_all_browsers: false,
+            custom_icons: Default::default(),
+            focus_settings: false,
+            discovered_browsers: None,
+            add_browser_error: None,
         }
     }
 }
@@ -106,6 +118,9 @@ pub struct App {
     ui: UiState,
     thumbs: thumbs::ThumbCache,
     actions: Vec<Action>,
+    #[cfg(target_os = "macos")]
+    chrome: Option<macos::Chrome>,
+    chrome_tried: bool,
 }
 
 impl App {
@@ -126,7 +141,44 @@ impl App {
         ctx.options_mut(|o| o.theme_preference = egui::ThemePreference::System);
 
         core.lock().attach(ctx.clone());
-        Self { core, view: None, ui: UiState::default(), thumbs: thumbs::ThumbCache::new(ctx), actions: Vec::new() }
+        Self {
+            core,
+            view: None,
+            ui: UiState::default(),
+            thumbs: thumbs::ThumbCache::new(ctx),
+            actions: Vec::new(),
+            #[cfg(target_os = "macos")]
+            chrome: None,
+            chrome_tried: false,
+        }
+    }
+
+    fn open_settings(&mut self) {
+        self.ui.settings_open = true;
+        self.ui.focus_settings = true;
+    }
+
+    /// The window shows the system blur (macOS) behind a transparent UI.
+    fn blurred(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.chrome.as_ref().is_some_and(|c| c.blurred)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
+    /// The empty toolbar was pressed: move the window (or double-click
+    /// action). On macOS this has to happen during the mouse-down.
+    fn title_bar_pressed(&self, ctx: &egui::Context) {
+        #[cfg(target_os = "macos")]
+        if let Some(c) = &self.chrome {
+            c.title_bar_pressed();
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
 
     fn push(&mut self, f: impl FnOnce(&mut Act<'_>) + 'static) {
@@ -168,17 +220,27 @@ impl App {
             }
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
-            self.ui.settings_open = true;
-        }
-        if self.ui.settings_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.ui.settings_open = false;
+            self.open_settings();
         }
     }
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if !self.chrome_tried {
+            self.chrome_tried = true;
+            #[cfg(target_os = "macos")]
+            {
+                let blur = std::env::var_os("AIRFETCH_NO_BLUR").is_none();
+                self.chrome = macos::Chrome::attach(&*frame, blur);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(c) = &self.chrome {
+            c.place_traffic_lights(toolbar::TOOLBAR_H as f64);
+        }
+        let _ = &frame;
         self.thumbs.poll(&ctx);
         let view = self.refresh_view();
         let p = Palette::for_dark(ui.visuals().dark_mode);
@@ -190,13 +252,14 @@ impl eframe::App for App {
                 self.toolbar(ui, &p, &view);
             },
         );
-        egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| {
+        let page = if self.blurred() { egui::Color32::TRANSPARENT } else { p.bg };
+        egui::CentralPanel::no_frame().frame(egui::Frame::new().fill(page)).show(ui, |ui| {
             self.update_banner(ui, &p, &view);
             self.error_banner(ui, &p, &view);
             self.page(ui, &p, &view);
         });
         self.onboarding_sheet(&ctx, &p, &view);
-        self.settings_sheet(&ctx, &p, &view);
+        self.settings_window(&ctx, &p, &view);
 
         self.ui.was_focused = ctx.input(|i| i.focused);
         self.view = Some(view);
@@ -208,7 +271,7 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
-        Palette::for_dark(visuals.dark_mode).bg.to_normalized_gamma_f32()
+        if self.blurred() { [0.0; 4] } else { Palette::for_dark(visuals.dark_mode).bg.to_normalized_gamma_f32() }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

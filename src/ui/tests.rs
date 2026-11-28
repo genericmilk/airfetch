@@ -39,7 +39,11 @@ fn fixture(prefs: Option<&str>, managed: bool) -> Fixture {
 
 fn harness(core: &Shared) -> Harness<'static, App> {
     let core = core.clone();
-    Harness::builder().with_size([1000.0, 680.0]).build_eframe(move |cc| App::with_core(cc, core))
+    let mut h = Harness::builder().with_size([1000.0, 680.0]).build_eframe(move |cc| App::with_core(cc, core));
+    // Don't depend on what's installed on the machine running the tests.
+    h.state_mut().ui.discovered_browsers = Some(Vec::new());
+    h.state_mut().ui.detected_browsers = Some(Vec::new());
+    h
 }
 
 const DONE: &str = r#"{"onboardingCompleted":true}"#;
@@ -196,8 +200,9 @@ fn settings_toggles_and_mode_write_prefs() {
     h.get_by_label("Skip sponsor segments").click();
     h.run_steps(2);
     assert!(f.core.lock().prefs.defaults.sponsor_block_remove);
-    h.get_by_label("Close (Esc)").click();
+    h.key_press(Key::Escape);
     h.run_steps(2);
+    assert!(!h.state().ui.settings_open);
     h.get_by_label("Audio").click();
     h.run_steps(2);
     let m = f.core.lock();
@@ -206,6 +211,44 @@ fn settings_toggles_and_mode_write_prefs() {
     assert_eq!(saved["defaults"]["embedChapters"], true);
     assert_eq!(saved["advancedOptions"], true);
     assert!(saved["defaults"].get("outputDirectory").is_none());
+}
+
+#[test]
+fn custom_browsers_are_listed_selectable_and_removable() {
+    use crate::core::model::{BrowserEngine, CustomBrowser};
+    let f = fixture(Some(DONE), true);
+    let mut h = harness(&f.core);
+    let ardia = CustomBrowser {
+        id: "custom:ardia".into(),
+        name: "Ardia".into(),
+        app_path: "/nonexistent/Ardia.app".into(),
+        engine: BrowserEngine::Chromium,
+        data_dir: "/nonexistent/data".into(),
+        keychain_service: Some("Ardia Safe Storage".into()),
+    };
+    h.state_mut().ui.discovered_browsers = Some(vec![ardia.clone()]);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    h.run_steps(2);
+    h.get_by_label("Browser").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("Add another browser…").is_some());
+    h.get_by_label("Ardia").click();
+    h.run_steps(3);
+    {
+        let m = f.core.lock();
+        assert_eq!(m.prefs.cookies_browser, "custom:ardia");
+        assert_eq!(m.prefs.custom_browsers, vec![ardia.clone()], "a found browser is remembered once chosen");
+    }
+    // Jobs carry the browser's details for the cookie step.
+    let id = f.core.lock().start("https://example.com/v").unwrap();
+    assert_eq!(f.core.lock().jobs.iter().find(|j| j.id == id).unwrap().options.custom_browser.as_ref(), Some(&ardia));
+    h.state_mut().ui.discovered_browsers = Some(Vec::new());
+    h.run_steps(2);
+    h.get_by_label("Remove Ardia").click();
+    h.run_steps(3);
+    let m = f.core.lock();
+    assert!(m.prefs.custom_browsers.is_empty());
+    assert_eq!(m.prefs.cookies_browser, "none");
 }
 
 #[test]
@@ -306,4 +349,33 @@ fn render_screens() {
     h.run_steps(2);
     h.get_by_label("Downloads").click();
     shot(&mut h, "settings-light");
+}
+
+#[test]
+fn onboarding_without_installed_browsers_defaults_to_public_downloads() {
+    let f = fixture(None, true);
+    let mut h = harness(&f.core);
+    h.state_mut().ui.onboarding_initialised = false;
+    h.state_mut().ui.onboarding_selection = None;
+    h.run_steps(3);
+    h.get_by_label("Get Started").click();
+    h.run_steps(3);
+    assert_eq!(h.state().ui.onboarding_selection.as_deref(), Some("none"));
+    assert!(h.query_by_label("Safari").is_none());
+    assert!(h.query_by_label("Add another browser…").is_some());
+}
+
+#[test]
+fn switching_browser_discards_the_previous_browsers_profile() {
+    let f =
+        fixture(Some(r#"{"onboardingCompleted":true,"cookiesBrowser":"firefox","cookiesProfile":"/old/firefox/profile"}"#), true);
+    let mut h = harness(&f.core);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    h.run_steps(2);
+    h.get_by_label("Browser").click();
+    h.run_steps(2);
+    h.get_by_label("Don't use a browser").click();
+    h.run_steps(3);
+    assert_eq!(f.core.lock().prefs.cookies_browser, "none");
+    assert!(f.core.lock().prefs.cookies_profile.is_empty());
 }

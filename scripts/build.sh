@@ -4,14 +4,17 @@
 # Usage:
 #   scripts/build.sh           # release build
 #   scripts/build.sh --dev     # debug build with verbose logging (AIRFETCH_DEV=1)
+#   scripts/build.sh --bundle  # launch a local macOS app bundle
 
 set -euo pipefail
 
 DEV=0
+BUNDLE=0
 for arg in "$@"; do
   case "$arg" in
     -d|--dev) DEV=1 ;;
-    -h|--help) sed -n '2,6p' "$0"; exit 0 ;;
+    --bundle) BUNDLE=1 ;;
+    -h|--help) sed -n '2,7p' "$0"; exit 0 ;;
     *) echo "unknown flag: $arg" >&2; exit 2 ;;
   esac
 done
@@ -40,13 +43,45 @@ quit_running
 
 if [[ $DEV -eq 1 ]]; then
   cargo build
-  BIN="target/debug/$BIN_NAME"
-  AIRFETCH_DEV=1 "$BIN" &
+  PROFILE="debug"
 else
   cargo build --release
-  BIN="target/release/$BIN_NAME"
-  "$BIN" &
+  PROFILE="release"
 fi
+BIN="target/$PROFILE/$BIN_NAME"
 
-disown 2>/dev/null || true
-echo "Launched $APP_NAME ($BIN)."
+# A local app bundle gives AppKit and desktop tools a stable application
+# identity, without replacing an installed copy or packaging an installer.
+if [[ $BUNDLE -eq 1 ]]; then
+  if [[ "$(uname -s)" != "Darwin" ]]; then
+    echo "--bundle currently supports macOS only" >&2
+    exit 2
+  fi
+  APP_BUNDLE="$PWD/target/$PROFILE/$APP_NAME.app"
+  mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+  cp "$BIN" "$APP_BUNDLE/Contents/MacOS/$BIN_NAME"
+  cp build/icon.png "$APP_BUNDLE/Contents/Resources/icon.png"
+  cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>$BIN_NAME</string>
+<key>CFBundleIdentifier</key><string>com.peterday.airfetch</string>
+<key>CFBundleName</key><string>$APP_NAME</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>icon.png</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+  open -n "$APP_BUNDLE"
+  echo "Launched $APP_NAME ($APP_BUNDLE)."
+else
+  if [[ $DEV -eq 1 ]]; then
+    AIRFETCH_DEV=1 "$BIN" &
+  else
+    "$BIN" &
+  fi
+  disown 2>/dev/null || true
+  echo "Launched $APP_NAME ($BIN)."
+fi

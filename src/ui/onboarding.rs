@@ -12,7 +12,7 @@ use super::{App, OnboardingPhase, icons};
 use crate::core::args::browser_label;
 use crate::core::browsers;
 use crate::core::cookies::{self, AccessStatus};
-use crate::core::model::UpgradeStatus;
+use crate::core::model::{CustomBrowser, UpgradeStatus};
 use crate::core::platform;
 
 /// Browsers the user can pick, in the order shown under "Other browsers".
@@ -46,7 +46,7 @@ impl App {
             // Pre-select the browser used most recently, else the saved one.
             let detected = self.detected_browsers().first().map(|b| b.id.clone());
             if self.ui.onboarding_selection.is_none() {
-                self.ui.onboarding_selection = detected.or_else(|| Some(view.prefs.cookies_browser.clone()));
+                self.ui.onboarding_selection = detected.or_else(|| Some("none".into()));
             }
         }
         // Install the engine as soon as setup shows; it's usually ready by the
@@ -77,7 +77,7 @@ impl App {
                 step_dots(ui, p, self.ui.onboarding_phase);
                 match self.ui.onboarding_phase {
                     OnboardingPhase::Welcome => self.welcome_step(ui, p, view),
-                    OnboardingPhase::Browser => self.browser_step(ui, p),
+                    OnboardingPhase::Browser => self.browser_step(ui, p, view),
                     OnboardingPhase::Done => self.done_step(ui, p, view),
                 }
             });
@@ -130,14 +130,14 @@ impl App {
         }
     }
 
-    fn browser_step(&mut self, ui: &mut Ui, p: &Palette) {
+    fn browser_step(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
         ui.add_space(26.0);
         ui.label(RichText::new("Which browser do you use?").font(FontId::new(22.0, bold())).color(p.text));
         ui.add_space(8.0);
         narrow_text(
             ui,
             p,
-            "Some videos only play when you're signed in. Airfetch can use your browser's sign-in so those download too. Nothing is sent anywhere.",
+            "Some videos only play when you're signed in. Choose the browser where you watch them so Airfetch can download them too.",
             440.0,
         );
         ui.add_space(18.0);
@@ -146,7 +146,7 @@ impl App {
             egui::ScrollArea::vertical().max_height(avail).auto_shrink([false, true]).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let selected = self.ui.onboarding_selection.clone();
-                if let Some(id) = browser_picker(self, ui, p, selected.as_deref()) {
+                if let Some(id) = browser_picker(self, ui, p, selected.as_deref(), view, PickerUse::Onboarding) {
                     self.ui.onboarding_selection = Some(id);
                 }
                 if self.ui.onboarding_selection.as_deref() == Some("safari") {
@@ -278,9 +278,23 @@ fn how_to_step(ui: &mut Ui, p: &Palette, n: &str, title: &str, caption: &str) {
     });
 }
 
-/// One selectable browser row: icon, name, caption, radio on the right.
-fn browser_row(ui: &mut Ui, p: &Palette, id: &str, caption: &str, selected: bool) -> bool {
-    let label = if id == "none" { "Don't use a browser" } else { browser_label(id) };
+/// What a browser row shows on its left.
+enum RowIcon {
+    Image(egui::ImageSource<'static>),
+    Glyph(&'static str),
+}
+
+/// One selectable browser row: icon, name, caption, radio on the right, and
+/// optionally a remove button. Returns (selected, remove clicked).
+fn browser_row(
+    ui: &mut Ui,
+    p: &Palette,
+    label: &str,
+    icon: RowIcon,
+    caption: &str,
+    selected: bool,
+    removable: bool,
+) -> (bool, bool) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, label));
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
@@ -294,9 +308,12 @@ fn browser_row(ui: &mut Ui, p: &Palette, id: &str, caption: &str, selected: bool
     let stroke = if selected { Stroke::new(1.5, p.accent) } else { Stroke::new(1.0, p.border) };
     ui.painter().rect(rect, 10.0, fill, stroke, StrokeKind::Inside);
     let icon_rect = Rect::from_min_size(pos2(rect.left() + 12.0, rect.center().y - 14.0), Vec2::splat(28.0));
-    match icons::browser(id) {
-        Some(src) => egui::Image::new(src).paint_at(ui, icon_rect),
-        None => icons::paint(ui, "x", icon_rect.shrink(5.0), p.text_dim),
+    match icon {
+        RowIcon::Image(src) => egui::Image::new(src).paint_at(ui, icon_rect),
+        RowIcon::Glyph(g) => {
+            ui.painter().circle_filled(icon_rect.center(), 14.0, p.bg3);
+            icons::paint(ui, g, icon_rect.shrink(7.0), p.text_dim);
+        }
     }
     let tx = icon_rect.right() + 12.0;
     let name = ui.painter().layout_no_wrap(label.to_string(), semibold_size(13.0), p.text);
@@ -313,60 +330,151 @@ fn browser_row(ui: &mut Ui, p: &Palette, id: &str, caption: &str, selected: bool
     } else {
         ui.painter().circle_stroke(c, 8.5, Stroke::new(1.5, p.border_strong));
     }
-    resp.clicked()
+    let mut removed = false;
+    if removable {
+        let r = Rect::from_center_size(pos2(rect.right() - 56.0, rect.center().y), vec2(26.0, 24.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        let o = super::widgets::IconBtn { small: true, plain: true, ..Default::default() };
+        removed = super::widgets::icon_btn(&mut child, p, "x", &format!("Remove {label}"), o).clicked();
+    }
+    (resp.clicked() && !removed, removed)
 }
 
-/// Detected browsers first (most recently used on top), the rest on request,
-/// then "Don't use a browser". Returns the id clicked this frame.
-pub fn browser_picker(app: &mut App, ui: &mut Ui, p: &Palette, selected: Option<&str>) -> Option<String> {
+/// Where the picker is shown: settings apply a choice at once, setup keeps
+/// it until the last step.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PickerUse {
+    Onboarding,
+    Settings,
+}
+
+/// Installed browsers (most recently used first), browsers the user added
+/// or Airfetch found in Applications, "Add another browser…", and "Don't use
+/// a browser". Returns the id picked this frame.
+pub fn browser_picker(
+    app: &mut App,
+    ui: &mut Ui,
+    p: &Palette,
+    selected: Option<&str>,
+    view: &View,
+    usage: PickerUse,
+) -> Option<String> {
     let detected: Vec<browsers::InstalledBrowser> =
         app.detected_browsers().iter().filter(|b| SELECTABLE_BROWSERS.contains(&b.id.as_str())).cloned().collect();
-    let mut clicked = None;
+    let saved = view.prefs.custom_browsers.clone();
+    let discovered: Vec<CustomBrowser> = app
+        .ui
+        .discovered_browsers
+        .get_or_insert_with(|| browsers::discover_custom(&saved))
+        .iter()
+        .filter(|d| !saved.iter().any(|s| s.id == d.id || s.app_path == d.app_path))
+        .cloned()
+        .collect();
+    let mut picked = None;
     ui.spacing_mut().item_spacing.y = 6.0;
-    let caption_label = |ui: &mut Ui, t: &str| {
-        ui.label(RichText::new(t).font(semibold_size(11.5)).color(p.text_dim));
-    };
-    if !detected.is_empty() {
-        caption_label(ui, this_computer());
-        for (i, b) in detected.iter().enumerate() {
-            let caption = if i == 0 && b.has_profile {
-                "Used most recently"
-            } else if b.has_profile {
-                "Installed and set up"
-            } else {
-                "Installed"
-            };
-            if browser_row(ui, p, &b.id, caption, selected == Some(b.id.as_str())) {
-                clicked = Some(b.id.clone());
-            }
-        }
-    }
-    let others: Vec<&str> = SELECTABLE_BROWSERS.iter().copied().filter(|id| !detected.iter().any(|b| b.id == *id)).collect();
-    // A selected "other" browser stays visible even when the list is folded.
-    let selected_other = selected.is_some_and(|s| others.contains(&s));
-    let show_all = app.ui.show_all_browsers || detected.is_empty() || selected_other;
-    if !others.is_empty() {
-        ui.add_space(4.0);
-        if show_all {
-            caption_label(ui, if detected.is_empty() { "Browsers" } else { "Other browsers" });
-            for id in &others {
-                if browser_row(ui, p, id, "Not found on this computer", selected == Some(*id)) {
-                    clicked = Some(id.to_string());
-                }
-            }
+    ui.label(RichText::new(this_computer()).font(semibold_size(11.5)).color(p.text_dim));
+    for (i, b) in detected.iter().enumerate() {
+        let caption = if i == 0 && b.has_profile {
+            "Used most recently"
+        } else if b.has_profile {
+            "Installed and set up"
         } else {
-            let label = format!("Use a different browser ({} more)…", others.len());
-            let resp = ui.add(egui::Button::new(RichText::new(label).color(p.accent).size(12.5)).frame(false));
-            if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                app.ui.show_all_browsers = true;
-            }
+            "Installed"
+        };
+        let icon = icons::browser(&b.id).map(RowIcon::Image).unwrap_or(RowIcon::Glyph("globe"));
+        if browser_row(ui, p, browser_label(&b.id), icon, caption, selected == Some(b.id.as_str()), false).0 {
+            picked = Some(b.id.clone());
         }
     }
-    ui.add_space(4.0);
-    if browser_row(ui, p, "none", "Public videos will still download", selected == Some("none")) {
-        clicked = Some("none".into());
+    for (cb, added) in saved.iter().map(|c| (c, true)).chain(discovered.iter().map(|c| (c, false))) {
+        let icon = custom_icon(app, cb);
+        let caption = if added { "Added by you" } else { "Installed" };
+        let (sel, remove) = browser_row(ui, p, &cb.name, icon, caption, selected == Some(cb.id.as_str()), added);
+        if sel {
+            picked = Some(cb.id.clone());
+            if !added {
+                // Remember a browser found on disk once it's chosen.
+                let cb = cb.clone();
+                app.push(move |a| a.core.lock().update_prefs(|pr| pr.custom_browsers.push(cb)));
+            }
+        }
+        if remove {
+            let id = cb.id.clone();
+            if usage == PickerUse::Onboarding && selected == Some(cb.id.as_str()) {
+                app.ui.onboarding_selection = Some("none".into());
+            }
+            app.push(move |a| {
+                a.core.lock().update_prefs(|pr| {
+                    pr.custom_browsers.retain(|b| b.id != id);
+                    if pr.cookies_browser == id {
+                        pr.cookies_browser = "none".into();
+                    }
+                });
+                a.ui.discovered_browsers = None;
+            });
+        }
     }
-    clicked
+    if browser_row(
+        ui,
+        p,
+        "Don't use a browser",
+        RowIcon::Glyph("x"),
+        "Public videos will still download",
+        selected == Some("none"),
+        false,
+    )
+    .0
+    {
+        picked = Some("none".into());
+    }
+    ui.add_space(2.0);
+    let resp = ui.add(egui::Button::new(RichText::new("Add another browser…").color(p.accent).size(12.5)).frame(false));
+    if resp.on_hover_text("Pick any Chromium or Firefox based browser app").on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        app.push(move |a| add_custom_browser(a, usage));
+    }
+    if let Some(err) = &app.ui.add_browser_error {
+        ui.label(RichText::new(err).size(12.0).color(p.orange));
+    }
+    picked
+}
+
+/// "Add another browser…": pick the app, work out where it keeps its
+/// sign-ins, remember it and select it.
+fn add_custom_browser(a: &mut super::Act<'_>, usage: PickerUse) {
+    let Some(app) = platform::choose_app() else { return };
+    match browsers::inspect_app(std::path::Path::new(&app)) {
+        Ok(cb) => {
+            a.ui.add_browser_error = None;
+            let id = cb.id.clone();
+            a.ui.onboarding_selection = Some(id.clone());
+            a.core.lock().update_prefs(|pr| {
+                pr.custom_browsers.retain(|b| b.id != cb.id);
+                pr.custom_browsers.push(cb);
+                if usage == PickerUse::Settings {
+                    pr.cookies_browser = id;
+                    pr.cookies_profile.clear();
+                }
+            });
+        }
+        Err(e) => a.ui.add_browser_error = Some(e),
+    }
+}
+
+/// The app's own icon (macOS), cached; a globe otherwise.
+fn custom_icon(app: &mut App, cb: &CustomBrowser) -> RowIcon {
+    let bytes = app
+        .ui
+        .custom_icons
+        .entry(cb.app_path.clone())
+        .or_insert_with(|| browsers::app_icon_png(std::path::Path::new(&cb.app_path)).map(Into::into))
+        .clone();
+    match bytes {
+        Some(b) => RowIcon::Image(egui::ImageSource::Bytes {
+            uri: format!("bytes://custom-browser/{}.png", cb.id).into(),
+            bytes: egui::load::Bytes::Shared(b),
+        }),
+        None => RowIcon::Glyph("globe"),
+    }
 }
 
 /// Explains why Safari's sign-in can't be used yet (Full Disk Access),

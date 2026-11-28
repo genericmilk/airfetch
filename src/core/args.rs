@@ -53,6 +53,15 @@ fn user_agent_for(browser_id: &str) -> Option<&'static str> {
     browser(browser_id).and_then(|b| b.ua)
 }
 
+fn custom_user_agent(opts: &Options) -> Option<&'static str> {
+    use super::model::BrowserEngine;
+    let cb = opts.custom_browser.as_ref().filter(|_| opts.cookies_from_browser.starts_with("custom:"))?;
+    Some(match cb.engine {
+        BrowserEngine::Chromium => CHROME_UA,
+        BrowserEngine::Firefox => FIREFOX_UA,
+    })
+}
+
 /// curl_cffi only ships Chrome/Edge/Safari fingerprints, so every Chromium
 /// browser (and Firefox) maps to "chrome" and only Safari gets "safari".
 fn impersonate_target_for(browser_id: &str) -> &'static str {
@@ -133,7 +142,7 @@ pub fn build_arguments(opts: &Options, urls: &[String]) -> Vec<String> {
         push(&mut args, &["--restrict-filenames"]);
     }
 
-    if let Some(ua) = user_agent_for(&opts.cookies_from_browser) {
+    if let Some(ua) = user_agent_for(&opts.cookies_from_browser).or_else(|| custom_user_agent(opts)) {
         push(&mut args, &["--user-agent", ua]);
     }
     if let Some(imp) = opts.impersonate.as_deref().filter(|s| !s.is_empty()) {
@@ -218,8 +227,20 @@ pub fn build_arguments(opts: &Options, urls: &[String]) -> Vec<String> {
     let dia_file = opts.dia_cookies_file.as_deref().filter(|s| !s.is_empty());
     if let (Some(f), "arc") = (arc_file, id) {
         push(&mut args, &["--cookies", f]);
-    } else if let (Some(f), "dia") = (dia_file, id) {
+    } else if let (Some(f), true) = (dia_file, id == "dia" || id.starts_with("custom:")) {
+        // Dia and user-added Chromium browsers on macOS: pre-decrypted jar.
         push(&mut args, &["--cookies", f]);
+    } else if let Some(cb) = opts.custom_browser.as_ref().filter(|_| id.starts_with("custom:") && !opts.skip_browser_cookies) {
+        // yt-dlp reads any Chromium/Firefox profile when given its folder.
+        let family = match cb.engine {
+            super::model::BrowserEngine::Chromium => "chrome",
+            super::model::BrowserEngine::Firefox => "firefox",
+        };
+        let profile = opts.cookies_browser_profile.trim();
+        let dir = if profile.is_empty() { cb.data_dir.clone() } else { profile.to_string() };
+        if !dir.is_empty() {
+            push(&mut args, &["--cookies-from-browser", &format!("{family}:{dir}")]);
+        }
     } else if let Some(spec) = browser(id).and_then(|b| b.ytdlp).filter(|_| !opts.skip_browser_cookies) {
         let mut spec = spec.to_string();
         let mut skip = false;
@@ -428,6 +449,31 @@ mod tests {
         o.arc_cookies_file = Some("/tmp/arc.txt".into());
         assert!(joined(&o).contains("--cookies /tmp/arc.txt"));
         assert!(!joined(&o).contains("--cookies-from-browser"));
+    }
+
+    #[test]
+    fn custom_browsers_use_their_profile_or_decrypted_jar() {
+        use crate::core::model::{BrowserEngine, CustomBrowser};
+        let mut o = opts();
+        o.cookies_from_browser = "custom:ardia".into();
+        o.custom_browser = Some(CustomBrowser {
+            id: "custom:ardia".into(),
+            name: "Ardia".into(),
+            app_path: "/Applications/Ardia.app".into(),
+            engine: BrowserEngine::Chromium,
+            data_dir: "/data/Ardia".into(),
+            keychain_service: None,
+        });
+        let j = joined(&o);
+        assert!(j.contains("--cookies-from-browser chrome:/data/Ardia"));
+        assert!(j.contains(&format!("--user-agent {CHROME_UA}")));
+        o.dia_cookies_file = Some("/tmp/ardia.txt".into());
+        assert!(joined(&o).contains("--cookies /tmp/ardia.txt"));
+        assert!(!joined(&o).contains("--cookies-from-browser"));
+        o.dia_cookies_file = None;
+        o.custom_browser.as_mut().unwrap().engine = BrowserEngine::Firefox;
+        o.cookies_browser_profile = "/p/xyz.default".into();
+        assert!(joined(&o).contains("--cookies-from-browser firefox:/p/xyz.default"));
     }
 
     #[test]

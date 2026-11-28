@@ -27,14 +27,18 @@ impl App {
         let rect = ui.max_rect();
         // The empty toolbar area moves the window (the CSS drag region).
         let bg = ui.interact(rect, Id::unique("toolbar-drag"), Sense::click_and_drag());
-        if bg.drag_started() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        // Start the window drag on the press itself: macOS needs the
+        // mouse-down event to hand the drag to the window server.
+        if bg.hovered() && ui.input(|i| i.pointer.primary_pressed()) {
+            self.title_bar_pressed(ui.ctx());
         }
-        if bg.double_clicked() {
+        if !cfg!(target_os = "macos") && bg.double_clicked() {
             let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
         }
-        ui.painter().rect_filled(rect, 0.0, p.chrome);
+        if !self.blurred() {
+            ui.painter().rect_filled(rect, 0.0, p.chrome);
+        }
         ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, p.border));
 
         // Leave room for the macOS traffic lights.
@@ -61,7 +65,7 @@ impl App {
         if icon_btn(&mut right, p, "gear", &format!("Settings ({})", cmd(",")), IconBtn { plain: true, ..Default::default() })
             .clicked()
         {
-            self.ui.settings_open = true;
+            self.open_settings();
         }
         if icon_btn(&mut right, p, "folder", "Open download folder", IconBtn { plain: true, ..Default::default() }).clicked() {
             let dir = view.active_project().map(|p| p.output_directory.clone()).unwrap_or_default();

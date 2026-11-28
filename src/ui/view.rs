@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::core::manager::Manager;
-use crate::core::model::{AppUpdate, HistoryItem, Prefs, Status, UpgradeState};
+use crate::core::model::{AppUpdate, EngineCheck, HistoryItem, Prefs, Status, UpgradeState};
 
 #[derive(Clone)]
 pub struct JobView {
@@ -48,6 +48,7 @@ pub struct View {
     pub ytdlp_managed_installed: bool,
     pub launch_error: Option<String>,
     pub upgrade: UpgradeState,
+    pub engine_check: EngineCheck,
     pub app_update: AppUpdate,
 }
 
@@ -103,6 +104,7 @@ impl View {
             ytdlp_managed_installed: m.ytdlp_managed_installed(),
             launch_error: m.launch_error.clone(),
             upgrade: m.upgrade_state.clone(),
+            engine_check: m.engine_check.clone(),
             app_update: m.app_update.clone(),
         }
     }
