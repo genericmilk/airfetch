@@ -272,7 +272,10 @@ fn one_line(ui: &Ui, text: &str, font: FontId, color: Color32, max_w: f32) -> Ar
 /// Text drawn with the `has-artwork` shadow when on a backdrop.
 fn draw_text(ui: &Ui, pos: Pos2, g: Arc<egui::Galley>, color: Color32, shadow: bool) {
     if shadow {
-        ui.painter().galley(pos + vec2(0.0, 1.0), g.clone(), Color32::from_black_alpha(150));
+        // Override: the galley already carries its own colour, which plain
+        // `galley` would keep.
+        let black = Color32::from_black_alpha(150);
+        ui.painter().galley_with_override_text_color(pos + vec2(0.0, 1.0), g.clone(), black);
     }
     ui.painter().galley(pos, g, color);
 }
@@ -381,10 +384,13 @@ impl App {
                         }
                     });
                     // `.search`: pill-shaped field with a magnifier.
-                    egui::Frame::new().fill(p.bg3).corner_radius(255).inner_margin(egui::Margin::symmetric(10, 4)).show(
+                    egui::Frame::new().fill(p.bg3).corner_radius(255).inner_margin(egui::Margin::symmetric(10, 1)).show(
                         ui,
                         |ui| {
-                            ui.allocate_ui_with_layout(vec2(180.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
+                            // As tall as the text field, so the icon and the
+                            // text share one centre line.
+                            let h = ui.spacing().interact_size.y;
+                            ui.allocate_ui_with_layout(vec2(180.0, h), Layout::left_to_right(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 icons::show(ui, "search", 14.0, p.text_dim);
                                 menu::text_edit(ui, p, &mut self.ui.search_text, usize::MAX, |e| {
@@ -822,6 +828,22 @@ mod tests {
         assert_eq!(format_size(0), "0.0 B");
         assert_eq!(format_size(1536), "1.5 KB");
         assert_eq!(format_size(15 * 1024 * 1024), "15 MB");
+    }
+
+    #[test]
+    fn text_on_artwork_has_a_dark_shadow() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let g = one_line(ui, "Title", FontId::proportional(13.0), Color32::WHITE, 200.0);
+            draw_text(ui, pos2(10.0, 10.0), g, Color32::WHITE, true);
+        });
+        out.textures_delta.clear(); // Nothing is rendered here.
+        let colors: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.override_text_color) } else { None })
+            .collect();
+        assert_eq!(colors, [Some(Color32::from_black_alpha(150)), None]);
     }
 
     #[test]

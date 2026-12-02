@@ -1,17 +1,20 @@
 [package]
 name = "airfetch"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "Cross-platform video & audio downloader."
 authors = ["Peter Day"]
 license = "UNLICENSED"
 publish = false
-rust-version = "1.88"
+rust-version = "1.95"
 
 [dependencies]
-# "clipboard" is what makes Cmd/Ctrl+C, X and V reach the system clipboard.
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+# "clipboard" is what makes Cmd/Ctrl+C, X and V reach the system clipboard;
+# "system_fonts" finds emoji and other scripts in the fonts on the computer.
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
 egui = "0.37"
+# Emoji in colour. egui has no switch of its own for this.
+epaint = { version = "0.37", default-features = false, features = ["color_fonts"] }
 egui_extras = { version = "0.37", features = ["svg", "image"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "avif-native"] }
 serde = { version = "1", features = ["derive", "rc"] }
@@ -70,4 +73,4 @@ before-packaging-command = "cargo build --release"
 minimum-system-version = "11.0"
 
 [package.metadata.packager.deb]
-depends = ["libgtk-3-0", "libxkbcommon0"]
+depends = ["libfontconfig1", "libgtk-3-0", "libxkbcommon0"]
