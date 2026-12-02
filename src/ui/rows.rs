@@ -16,6 +16,7 @@ use egui::{
     vec2,
 };
 
+use super::menu::{self, Item, cmd};
 use super::theme::{Palette, semibold_size};
 use super::view::{JobView, View};
 use super::widgets::{IconBtn, badge, icon_btn};
@@ -315,6 +316,9 @@ fn sub_line(ui: &mut Ui, p: &Palette, rect: Rect, status: Option<&str>, spans: &
 impl App {
     /// History header + the rows (or the empty state).
     pub fn page(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
+        // Sits behind everything else on the page.
+        let bg = ui.interact(ui.max_rect(), Id::unique("page-bg"), Sense::click());
+        menu::context(&bg, 220.0, |ui| self.page_menu(ui, p, view));
         let jobs = view.active_jobs();
         let history = view.filtered_history(&self.ui.search_text);
         let has_any = !jobs.is_empty() || !history.is_empty();
@@ -337,12 +341,19 @@ impl App {
         ui.spacing_mut().item_spacing.y = GAP;
         egui::ScrollArea::vertical().auto_shrink(false).show_rows(ui, ROW_H, total, |ui, range| {
             for i in range {
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
-                let label = if i < jobs.len() { jobs[i].title.clone() } else { history[i - jobs.len()].title.clone() };
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+                let (id, label) = match jobs.get(i) {
+                    Some(j) => (&j.id, j.title.clone()),
+                    None => (&history[i - jobs.len()].id, history[i - jobs.len()].title.clone()),
+                };
+                // IDs follow the item, not its position, so an open menu
+                // can't jump to another item when the list moves.
+                let ui = &mut ui.new_child(UiBuilder::new().scope_id(Id::unique(("row-ui", id))).max_rect(rect));
+                let resp = ui.interact(rect, Id::unique(("row", id)), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &label));
                 let card = rect.shrink2(vec2(SIDE, 0.0));
                 if i < jobs.len() {
-                    self.job_row(ui, p, card, &jobs[i]);
+                    self.job_row(ui, p, card, &resp, &jobs[i]);
                 } else {
                     self.history_row(ui, p, card, &resp, &history[i - jobs.len()]);
                 }
@@ -360,13 +371,13 @@ impl App {
                     let more = icon_btn(ui, p, "more", "More", IconBtn { small: true, ..Default::default() });
                     let has_history = !view.history.is_empty();
                     let has_finished = view.jobs.iter().any(|j| j.status.is_terminal());
-                    egui::Popup::menu(&more).show(|ui| {
-                        ui.set_min_width(180.0);
-                        if menu_item(ui, p, "Clear history", true, has_history) {
-                            self.push(|a| a.core.lock().clear_history());
-                        }
-                        if menu_item(ui, p, "Remove finished jobs", false, has_finished) {
+                    menu::button(&more, 200.0, |ui| {
+                        if Item::new("Remove finished jobs").icon("check").enabled(has_finished).show(ui, p) {
                             self.push(|a| a.core.lock().clear_finished_jobs());
+                        }
+                        menu::separator(ui, p);
+                        if Item::new("Clear history").icon("trash").destructive().enabled(has_history).show(ui, p) {
+                            self.push(|a| a.core.lock().clear_history());
                         }
                     });
                     // `.search`: pill-shaped field with a magnifier.
@@ -376,14 +387,13 @@ impl App {
                             ui.allocate_ui_with_layout(vec2(180.0, 20.0), Layout::left_to_right(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 icons::show(ui, "search", 14.0, p.text_dim);
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut self.ui.search_text)
-                                        .hint_text(RichText::new("Search").color(p.text_quiet))
+                                menu::text_edit(ui, p, &mut self.ui.search_text, usize::MAX, |e| {
+                                    e.hint_text(RichText::new("Search").color(p.text_quiet))
                                         .frame(egui::Frame::NONE)
                                         .margin(vec2(0.0, 0.0))
                                         .align(egui::Align2::LEFT_CENTER)
-                                        .desired_width(160.0),
-                                );
+                                        .desired_width(160.0)
+                                });
                             });
                         },
                     );
@@ -392,7 +402,8 @@ impl App {
         });
     }
 
-    fn job_row(&mut self, ui: &mut Ui, p: &Palette, card: Rect, job: &JobView) {
+    fn job_row(&mut self, ui: &mut Ui, p: &Palette, card: Rect, resp: &egui::Response, job: &JobView) {
+        menu::context(resp, 190.0, |ui| self.job_menu(ui, p, job));
         let phase = job_phase(job);
         let art = matches!(phase, Phase::Pending | Phase::Downloading | Phase::Merging);
         let id = Id::unique(("job-row", &job.id));
@@ -451,7 +462,7 @@ impl App {
             ui.painter().rect_filled(card, RADIUS, p.bg2);
         }
         ui.painter().rect_stroke(card, RADIUS, Stroke::new(1.0, p.border), StrokeKind::Inside);
-        resp.context_menu(|ui| self.history_menu(ui, p, item));
+        menu::context(resp, 210.0, |ui| self.history_menu(ui, p, item));
 
         let content = card.shrink(15.0);
         let thumb = Rect::from_min_size(content.min, vec2(128.0, 72.0));
@@ -462,7 +473,7 @@ impl App {
         let actions_w = if has_file {
             90.0
         } else if can_retry {
-            120.0
+            136.0
         } else {
             26.0
         };
@@ -472,7 +483,7 @@ impl App {
             child.spacing_mut().item_spacing.x = 6.0;
             let small = IconBtn { small: true, ..Default::default() };
             let more = icon_btn(&mut child, p, "more", "More", small);
-            egui::Popup::menu(&more).show(|ui| self.history_menu(ui, p, item));
+            menu::button(&more, 210.0, |ui| self.history_menu(ui, p, item));
             if can_retry && !has_file {
                 let resp = super::widgets::pill_button(
                     &mut child,
@@ -547,45 +558,90 @@ impl App {
 
     /// The history row's context / "More" menu.
     fn history_menu(&mut self, ui: &mut Ui, p: &Palette, item: &Arc<HistoryItem>) {
-        ui.set_min_width(180.0);
         let fp = item.file_path.clone().filter(|f| !f.is_empty());
         if let Some(f) = &fp {
-            if menu_item(ui, p, reveal_label(), false, true) {
-                let f = f.clone();
-                self.push(move |_| platform::reveal(&f));
-            }
-            if menu_item(ui, p, "Open", false, true) {
+            if Item::new("Open").icon("play").show(ui, p) {
                 let f = f.clone();
                 self.push(move |_| {
                     platform::open_path(&f);
                 });
             }
-            ui.separator();
+            if Item::new(reveal_label()).icon("folder").show(ui, p) {
+                let f = f.clone();
+                self.push(move |_| platform::reveal(&f));
+            }
+            menu::separator(ui, p);
         }
-        if menu_item(ui, p, "Copy URL", false, true) {
+        if Item::new("Copy URL").icon("link").show(ui, p) {
             let url = item.url.clone();
             self.push(move |a| a.ctx.copy_text(url));
         }
         if let Some(f) = &fp
-            && menu_item(ui, p, "Copy file path", false, true)
+            && Item::new("Copy file path").icon("copy").show(ui, p)
         {
             let f = f.clone();
             self.push(move |a| a.ctx.copy_text(f));
         }
         if let Some(err) = item.error_message.clone().filter(|e| !e.is_empty())
-            && menu_item(ui, p, "Copy error", false, true)
+            && Item::new("Copy error").icon("warn").show(ui, p)
         {
             let text = item.console_log.clone().filter(|c| !c.is_empty()).unwrap_or(err);
             self.push(move |a| a.ctx.copy_text(text));
         }
-        if menu_item(ui, p, "Download again", false, true) {
+        menu::separator(ui, p);
+        if Item::new("Download again").icon("retry").show(ui, p) {
             let id = item.id.clone();
             self.push(move |a| a.core.lock().retry(&id));
         }
-        ui.separator();
-        if menu_item(ui, p, "Remove from history", true, true) {
+        if Item::new("Remove from history").icon("trash").destructive().show(ui, p) {
             let id = item.id.clone();
             self.push(move |a| a.core.lock().remove_history(&id));
+        }
+    }
+
+    /// The active download's context menu.
+    fn job_menu(&mut self, ui: &mut Ui, p: &Palette, job: &JobView) {
+        let live = !job.status.is_terminal();
+        if job.status == Status::Paused {
+            if Item::new("Resume").icon("play").show(ui, p) {
+                let id = job.id.clone();
+                self.push(move |a| a.core.lock().resume(&id));
+            }
+        } else if live && Item::new("Pause").icon("pause").enabled(job.status != Status::Queued).show(ui, p) {
+            let id = job.id.clone();
+            self.push(move |a| a.core.lock().pause(&id));
+        }
+        if live {
+            menu::separator(ui, p);
+        }
+        if Item::new("Copy URL").icon("link").show(ui, p) {
+            let url = job.url.clone();
+            self.push(move |a| a.ctx.copy_text(url));
+        }
+        if live {
+            menu::separator(ui, p);
+            if Item::new("Cancel").icon("stop").destructive().show(ui, p) {
+                let id = job.id.clone();
+                self.push(move |a| a.core.lock().cancel(&id));
+            }
+        }
+    }
+
+    /// The menu for the empty space around the rows.
+    fn page_menu(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
+        let ready = view.ytdlp_path.is_some();
+        if Item::new("Paste Link").icon("plus").shortcut(&cmd("V")).enabled(ready).show(ui, p) {
+            self.paste_link();
+        }
+        menu::separator(ui, p);
+        if Item::new("Open download folder").icon("folder").show(ui, p) {
+            let dir = view.active_project().map(|p| p.output_directory.clone()).unwrap_or_default();
+            self.push(move |_| {
+                platform::open_path(&dir);
+            });
+        }
+        if Item::new("Settings…").icon("gear").shortcut(&cmd(",")).show(ui, p) {
+            self.open_settings();
         }
     }
 }
@@ -596,17 +652,6 @@ fn reveal_label() -> &'static str {
         "win32" => "Show in Explorer",
         _ => "Show in folder",
     }
-}
-
-/// A context-menu entry; closes the menu when clicked.
-pub fn menu_item(ui: &mut Ui, p: &Palette, label: &str, destructive: bool, enabled: bool) -> bool {
-    let color = if destructive { p.red } else { p.text };
-    let btn = egui::Button::new(RichText::new(label).color(color)).frame(false).min_size(vec2(ui.available_width(), 24.0));
-    let clicked = ui.add_enabled(enabled, btn).clicked();
-    if clicked {
-        ui.close();
-    }
-    clicked
 }
 
 /// `JobSubline.vue`.
@@ -729,10 +774,7 @@ impl App {
             let ready = view.ytdlp_path.is_some();
             let label = if ready { "Paste Link" } else { "Getting ready…" };
             if super::widgets::pill_button(ui, p, Some("plus"), label, super::widgets::BtnKind::Primary, ready, 36.0).clicked() {
-                self.push(|a| {
-                    let text = platform::read_clipboard();
-                    super::toolbar::start_from_text(a.core, &text);
-                });
+                self.paste_link();
             }
             ui.add_space(8.0);
             ui.label(RichText::new(format!("or press {shortcut}")).size(12.0).color(p.text_quiet));

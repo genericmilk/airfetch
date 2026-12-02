@@ -46,6 +46,15 @@ fn harness(core: &Shared) -> Harness<'static, App> {
     h
 }
 
+fn right_click_at(h: &mut Harness<'_, App>, pos: egui::Pos2) {
+    h.event(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Modifiers::NONE });
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+
 const DONE: &str = r#"{"onboardingCompleted":true}"#;
 
 #[test]
@@ -268,6 +277,104 @@ fn project_menu_creates_and_switches() {
     assert!(h.state().ui.editing_project.is_some(), "a new project opens in rename mode");
 }
 
+#[test]
+fn right_click_menus_on_downloads_and_empty_space() {
+    let f = fixture(Some(DONE), true);
+    let mut h = harness(&f.core);
+    h.run_steps(2);
+    right_click_at(&mut h, egui::pos2(60.0, 640.0));
+    h.get_by_label("Settings…").click();
+    h.run_steps(2);
+    assert!(h.state().ui.settings_open);
+    h.state_mut().ui.settings_open = false;
+
+    f.core.lock().start("https://example.com/v").unwrap();
+    h.run_steps(2);
+    h.get_by_role(egui::Role::ListItem).click_secondary();
+    h.run_steps(2);
+    assert!(h.query_by_label("Settings…").is_none(), "the row's menu, not the page's");
+    h.get_by_label("Pause").click();
+    h.run_steps(2);
+    assert_eq!(f.core.lock().jobs[0].status, Status::Paused);
+    h.get_by_role(egui::Role::ListItem).click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Cancel").click();
+    h.run_steps(2);
+    assert!(f.core.lock().jobs.is_empty());
+}
+
+#[test]
+fn an_open_menu_stays_with_its_item_when_the_list_moves() {
+    let f = fixture(Some(DONE), true);
+    let fail = |url: &str| {
+        let mut m = f.core.lock();
+        let id = m.start(url).unwrap();
+        m.on_exit(&id, 1);
+    };
+    fail("https://example.com/keep");
+    fail("https://example.com/drop");
+    let mut h = harness(&f.core);
+    h.run_steps(2);
+    h.get_all_by_role(egui::Role::ListItem).next().unwrap().click_secondary();
+    h.run_steps(2);
+    fail("https://example.com/newer");
+    h.run_steps(2);
+    h.get_by_label("Remove from history").click();
+    h.run_steps(2);
+    let m = f.core.lock();
+    let urls: Vec<_> = m.active_project().unwrap().history.iter().map(|i| i.url.as_str()).collect();
+    assert_eq!(urls, ["https://example.com/newer", "https://example.com/keep"]);
+}
+
+#[test]
+fn text_field_menu_keeps_the_selection_and_edits() {
+    let f = fixture(Some(DONE), true);
+    f.core.lock().start("https://example.com/v").unwrap();
+    let mut h = harness(&f.core);
+    h.run_steps(2);
+    h.get_by_role(egui::Role::TextInput).click();
+    h.run_steps(1);
+    h.event(Event::Text("example".into()));
+    h.run_steps(2);
+    h.get_by_role(egui::Role::TextInput).click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Select All").click();
+    h.run_steps(2);
+    h.get_by_role(egui::Role::TextInput).click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Cut").click();
+    h.run_steps(1);
+    assert_eq!(h.state().ui.search_text, "");
+    h.event(Event::Text("again".into()));
+    h.run_steps(2);
+    assert_eq!(h.state().ui.search_text, "again", "the field is focused again after the menu");
+}
+
+#[test]
+fn right_click_menus_inside_the_project_menu_leave_it_open() {
+    let f = fixture(Some(DONE), true);
+    let mut h = harness(&f.core);
+    h.run_steps(2);
+    h.get_by_label("Project Default").click();
+    h.run_steps(2);
+    h.get_by_label("Default").click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Rename…").click();
+    h.run_steps(3);
+    assert!(h.state().ui.project_menu_open);
+    assert!(h.state().ui.editing_project.is_some());
+    h.get_by_role(egui::Role::TextInput).click_secondary();
+    h.run_steps(2);
+    h.get_by_label("Select All").click();
+    h.run_steps(2);
+    assert!(h.state().ui.project_menu_open);
+    h.event(Event::Text("Music".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(f.core.lock().active_project().unwrap().name, "Music");
+}
+
 /// Renders key screens to PNGs for eyeballing:
 /// `AIRFETCH_SNAPSHOT_DIR=/tmp/shots cargo test render_screens -- --ignored`.
 /// Set `AIRFETCH_TEST_THUMB` to an image URL to see real thumbnails.
@@ -314,8 +421,26 @@ fn render_screens() {
         h.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
     };
     shot(&mut h, "main");
+    h.get_all_by_role(egui::Role::ListItem).next().unwrap().click_secondary();
+    shot(&mut h, "menu-job");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    h.get_all_by_role(egui::Role::ListItem).nth(4).unwrap().click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Remove from history").hover();
+    shot(&mut h, "menu-history");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+    h.get_by_role(egui::Role::TextInput).click_secondary();
+    shot(&mut h, "menu-text");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
     h.get_by_label("Project Default").click();
     shot(&mut h, "projects");
+    h.get_by_label("Default").click_secondary();
+    shot(&mut h, "menu-project");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
     h.key_press(Key::Escape);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     shot(&mut h, "settings-general");
@@ -345,6 +470,10 @@ fn render_screens() {
     shot(&mut h, "empty");
     h.ctx.set_theme(egui::Theme::Light);
     shot(&mut h, "empty-light");
+    right_click_at(&mut h, egui::pos2(60.0, 500.0));
+    shot(&mut h, "menu-page-light");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
     h.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
     h.run_steps(2);
     h.get_by_label("Downloads").click();

@@ -258,7 +258,7 @@ impl App {
         row.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.label(RichText::new("Advanced options").font(semibold_size(12.5)).color(p.text));
-            ui.label(RichText::new("Formats, network and more").size(11.0).color(p.text_dim));
+            ui.label(RichText::new("Formats, network, more").size(11.0).color(p.text_dim));
         });
         row.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if let Some(v) = switch(ui, p, advanced, "Show advanced options") {
@@ -351,11 +351,10 @@ impl App {
             group(ui, p, |ui, g| {
                 g.row(ui, "Name files using", Some("A yt-dlp output template."), |ui| {
                     let mut v = d.output_template.clone();
-                    let edit = egui::TextEdit::singleline(&mut v)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(FIELD_W)
-                        .margin(vec2(8.0, 4.0));
-                    if ui.add(edit).changed() {
+                    let edit = super::menu::text_edit(ui, p, &mut v, usize::MAX, |e| {
+                        e.font(egui::TextStyle::Monospace).desired_width(FIELD_W).margin(vec2(8.0, 4.0))
+                    });
+                    if edit.changed() {
                         self.set_default(move |o| o.output_template = v);
                     }
                 });

@@ -7,6 +7,7 @@
 mod icons;
 #[cfg(target_os = "macos")]
 mod macos;
+mod menu;
 mod onboarding;
 mod rows;
 mod settings;

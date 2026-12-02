@@ -3,6 +3,7 @@
 
 use egui::{Align, Color32, CursorIcon, FontId, Id, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, vec2};
 
+use super::menu::{self, Item, cmd};
 use super::theme::{Palette, semibold_size};
 use super::view::View;
 use super::widgets::{BtnKind, IconBtn, button_sized, icon_btn, pill_button, segmented_labeled};
@@ -16,10 +17,6 @@ const MODES: [(&str, &str, &str); 2] = [("video", "Video", "film"), ("audio", "A
 
 fn is_mac() -> bool {
     crate::core::platform() == "darwin"
-}
-
-fn cmd(key: &str) -> String {
-    if is_mac() { format!("⌘{key}") } else { format!("Ctrl+{key}") }
 }
 
 impl App {
@@ -54,10 +51,7 @@ impl App {
             paste.on_disabled_hover_text("Airfetch is still getting ready…")
         };
         if paste.clicked() {
-            self.push(|a| {
-                let text = platform::read_clipboard();
-                start_from_text(a.core, &text);
-            });
+            self.paste_link();
         }
 
         let mut right = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(Layout::right_to_left(Align::Center)));
@@ -83,6 +77,14 @@ impl App {
         let mut mid = ui.new_child(egui::UiBuilder::new().max_rect(center).layout(Layout::top_down(Align::Center)));
         mid.add_space((TOOLBAR_H - 28.0) / 2.0);
         self.project_switcher(&mut mid, p, view);
+    }
+
+    /// Download whatever link is on the clipboard.
+    pub fn paste_link(&mut self) {
+        self.push(|a| {
+            let text = platform::read_clipboard();
+            start_from_text(a.core, &text);
+        });
     }
 
     fn project_switcher(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
@@ -118,9 +120,16 @@ impl App {
         }
 
         let mut open = self.ui.project_menu_open;
+        // Clicks in a right-click menu opened from inside this one land
+        // outside it, and must not close it.
+        let close = if egui::Popup::is_any_open(ui.ctx()) {
+            egui::PopupCloseBehavior::IgnoreClicks
+        } else {
+            egui::PopupCloseBehavior::CloseOnClickOutside
+        };
         egui::Popup::from_response(&trigger)
             .open_bool(&mut open)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .close_behavior(close)
             .align(egui::RectAlign::BOTTOM)
             .gap(6.0)
             .width(340.0)
@@ -144,7 +153,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     if self.ui.editing_project.as_deref() == Some(proj.id.as_str()) {
-                        let edit = ui.add(egui::TextEdit::singleline(&mut self.ui.edit_name).char_limit(60).desired_width(250.0));
+                        let edit = menu::text_edit(ui, p, &mut self.ui.edit_name, 60, |e| e.desired_width(250.0));
                         if self.ui.focus_rename {
                             edit.request_focus();
                             self.ui.focus_rename = false;
@@ -214,13 +223,27 @@ impl App {
                             });
                         }
                     }
+                    let (mut rename, mut delete) = (false, false);
+                    menu::context(&resp, 200.0, |ui| {
+                        if Item::new("Open download folder").icon("folder").show(ui, p) {
+                            let dir = proj.output_directory.clone();
+                            self.push(move |_| {
+                                platform::open_path(&dir);
+                            });
+                        }
+                        rename = Item::new("Rename…").icon("pencil").show(ui, p);
+                        menu::separator(ui, p);
+                        delete = Item::new("Delete").icon("trash").destructive().enabled(can_delete).show(ui, p);
+                    });
                     let plain = IconBtn { small: true, plain: true, ..Default::default() };
-                    if icon_btn(ui, p, "pencil", "Rename project", plain).clicked() {
+                    rename |= icon_btn(ui, p, "pencil", "Rename project", plain).clicked();
+                    delete |= can_delete && icon_btn(ui, p, "x", "Delete project", plain).clicked();
+                    if rename {
                         self.ui.editing_project = Some(proj.id.clone());
                         self.ui.edit_name = proj.name.clone();
                         self.ui.focus_rename = true;
                     }
-                    if can_delete && icon_btn(ui, p, "x", "Delete project", plain).clicked() {
+                    if delete {
                         let id = proj.id.clone();
                         self.push(move |a| {
                             a.core.lock().delete_project(&id);

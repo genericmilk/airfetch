@@ -1,6 +1,7 @@
 //! Colours and type, mirrored from the Electron build's styles.css tokens.
 
-use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, TextStyle};
+use egui::epaint::text::VariationCoords;
+use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, FontTweak, TextStyle};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -149,16 +150,24 @@ pub fn install_fonts(ctx: &egui::Context) {
         && let Some(sf) = read("/System/Library/Fonts/SFNS.ttf")
     {
         let blob: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(sf);
-        for (name, weight, list) in
-            [("sf-regular", 400.0, &mut prop), ("sf-semibold", 600.0, &mut semi), ("sf-bold", 700.0, &mut heavy)]
-        {
-            let tweak =
-                egui::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", weight)]), ..Default::default() };
+        // SF's default optical size (28) is the tightly spaced headline cut,
+        // right for the 20+ pt bold titles only; 17 is the wider cut meant
+        // for small text. macOS doesn't hint its text either.
+        for (name, weight, optical_size, list) in [
+            ("sf-regular", 400.0, 17.0, &mut prop),
+            ("sf-semibold", 600.0, 17.0, &mut semi),
+            ("sf-bold", 700.0, 28.0, &mut heavy),
+        ] {
+            let coords = VariationCoords::new([(b"wght", weight), (b"opsz", optical_size)]);
+            let tweak = FontTweak { coords, hinting: Some(false), ..Default::default() };
             fonts.font_data.insert(name.into(), std::sync::Arc::new(FontData::from_blob(blob.clone(), 0).tweak(tweak)));
             list.push(name.to_string());
         }
         if let Some(m) = read("/System/Library/Fonts/SFNSMono.ttf") {
-            fonts.font_data.insert("sf-mono".into(), std::sync::Arc::new(FontData::from_owned(m)));
+            // SF Mono's default weight is Light.
+            let coords = VariationCoords::new([(b"wght", 400.0)]);
+            let tweak = FontTweak { coords, hinting: Some(false), ..Default::default() };
+            fonts.font_data.insert("sf-mono".into(), std::sync::Arc::new(FontData::from_owned(m).tweak(tweak)));
             mono.push("sf-mono".to_string());
         }
     }

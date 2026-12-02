@@ -113,11 +113,11 @@ pub fn badge(ui: &mut Ui, status: &str) {
 
 /// Single-line text input in the app's style.
 pub fn text_input(ui: &mut Ui, p: &Palette, value: &mut String, hint_text: &str, width: f32, enabled: bool) -> Response {
-    let edit = egui::TextEdit::singleline(value)
-        .hint_text(WidgetText::from(RichText::new(hint_text).color(p.text_quiet)))
-        .desired_width(width)
-        .margin(vec2(8.0, 4.0));
-    ui.add_enabled(enabled, edit)
+    let hint = WidgetText::from(RichText::new(hint_text).color(p.text_quiet));
+    ui.add_enabled_ui(enabled, |ui| {
+        super::menu::text_edit(ui, p, value, usize::MAX, |e| e.hint_text(hint).desired_width(width).margin(vec2(8.0, 4.0)))
+    })
+    .inner
 }
 
 /// Thin determinate progress bar.
