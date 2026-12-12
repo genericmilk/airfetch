@@ -1,0 +1,317 @@
+:root {
+  --ink: #1a1a2e;
+  --pink: #ff006e;
+  --blush: #ffe4ed;
+  --paper: #fffdf8;
+  --display: "Outfit Variable", sans-serif;
+  font-family: "DM Sans Variable", sans-serif;
+  color: var(--ink);
+  background: var(--blush);
+  scroll-behavior: smooth;
+}
+
+* { box-sizing: border-box }
+body, h1, h2, h3, p, ol { margin: 0 }
+img, svg { display: block }
+img { max-width: 100%; height: auto }
+a { color: inherit; text-decoration: none }
+button { font: inherit; background: none; color: inherit; padding: 0; border: 0 }
+button, summary { cursor: pointer }
+a, button { transition: transform .2s ease, background .2s, box-shadow .2s }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 5px }
+::selection { color: white; background: #c30054 }
+.wrap { width: min(86%, 1240px); margin-inline: auto }
+header, nav, .github, .actions, .download, .learn, footer, footer a {
+  display: flex;
+  align-items: center;
+}
+header {
+  position: relative;
+  padding-top: 30px;
+  justify-content: space-between;
+  z-index: 1;
+}
+.menu-toggle { display: none }
+nav, .github, footer { font-size: 17px; font-weight: 750; letter-spacing: -.03em }
+nav { gap: clamp(26px, 3.3vw, 55px); position: absolute; left: 50%; transform: translateX(-50%) }
+nav a, footer a { white-space: nowrap }
+.github {
+  gap: 9px;
+  padding: 11px 19px;
+  border-radius: 100px;
+  border: 2px solid;
+}
+.github svg { font-size: 22px }
+.github svg:last-child { font-size: 17px }
+
+.hero {
+  display: grid;
+  grid-template-columns: 48% 52%;
+  align-items: center;
+  padding-block: clamp(60px, 5.6vw, 84px) clamp(68px, 6vw, 92px);
+}
+h1, h2, h3 { font-family: var(--display); font-weight: 850; word-spacing: .03em }
+h1 {
+  font-size: clamp(85px, 10.1vw, 146px);
+  line-height: .92;
+  letter-spacing: -.012em;
+  margin-left: -.04em;
+}
+h1 span, h2 span { color: var(--pink) }
+.intro p {
+  max-width: 19em;
+  margin-block: 28px 33px;
+  font-size: clamp(20px, 1.7vw, 25px);
+  line-height: 1.38;
+  letter-spacing: -.035em;
+  font-weight: 540;
+  text-wrap: pretty;
+}
+.actions { gap: clamp(20px, 2vw, 36px); white-space: nowrap; letter-spacing: -.035em }
+.download {
+  color: white;
+  background: var(--ink);
+  font-weight: 750;
+  font-size: clamp(17px, 1.38vw, 20px);
+  gap: 10px;
+  border-radius: 50px;
+  padding: .95em 1.5em;
+  box-shadow: 0 5px var(--pink);
+}
+.download svg { font-size: 1.35em; margin-top: -3px }
+.learn { gap: 8px; font-size: 17px; font-weight: 750 }
+.learn svg { font-size: 26px; transition: transform .2s }
+.mascot {
+  width: 100%;
+  transform: translateX(2%);
+  animation: soar 4.5s ease-in-out infinite;
+}
+@keyframes soar {
+  0%, 100% { transform: translate(2%, 0) rotate(0deg) }
+  50% { transform: translate(2%, -2%) rotate(1.5deg) }
+}
+
+.platforms {
+  border-block: 2px solid;
+  background: var(--paper);
+  padding-block: clamp(26px, 2.4vw, 39px);
+}
+.platforms .wrap, .platforms span { display: flex; align-items: center; justify-content: space-between }
+.platforms span { gap: .29em; font: 800 clamp(18px, 1.67vw, 26px)/1 var(--display); letter-spacing: -.035em }
+.platforms span svg { width: 1.24em; height: 1.24em }
+.platforms .youtube svg, .platforms .soundcloud svg { width: 1.65em; height: 1.65em }
+.platforms .vimeo { font-style: italic }
+.platforms .instagram { font-weight: 700 }
+.platforms .wrap > svg { color: var(--pink); font-size: clamp(18px, 1.6vw, 26px) }
+
+.section { padding-block: clamp(75px, 8vw, 120px) }
+h2 { font-size: clamp(52px, 5.7vw, 86px); letter-spacing: -.016em; line-height: 1 }
+#screenshots { background: #fff5f7 }
+.gallery { display: grid; justify-items: center; gap: 34px }
+.choices, .choices button { display: flex; align-items: center }
+.choices { gap: 14px }
+.choices button, .back, dialog button {
+  background: var(--paper);
+  border: 2px solid var(--ink);
+  border-radius: 40px;
+  padding: 13px 22px;
+  font-weight: 750;
+  letter-spacing: -.03em;
+  font-size: 17px;
+  gap: 9px;
+}
+.choices svg { font-size: 1.25em }
+.choices [aria-pressed=true] { background: var(--ink); color: white }
+.preview {
+  position: relative;
+  width: min(100%, 920px);
+  border: 3px solid var(--ink);
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--ink);
+  box-shadow: 8px 9px var(--pink);
+  cursor: zoom-in;
+}
+.preview .window { animation: show .25s ease-out }
+@keyframes show { from { opacity: .5 } }
+.preview svg {
+  font-size: 44px;
+  padding: 11px;
+  position: absolute;
+  bottom: 12px;
+  right: 12px;
+  color: white;
+  background: var(--ink);
+  border-radius: 50%;
+}
+.gallery p, li p, details p {
+  font-size: clamp(17px, 1.4vw, 21px);
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: -.025em;
+}
+.gallery p { text-align: center; text-wrap: balance }
+html:has(dialog[open]) { overflow: hidden }
+dialog {
+  padding: 55px 0 0;
+  background: transparent;
+  border: 0;
+  max-width: 95vw;
+  max-height: 96dvh;
+}
+dialog::backdrop { background: rgb(16 16 26 / .85) }
+.zoom {
+  width: min(95vw, (96dvh - 55px) * 1800 / 1152, 1800px);
+  border-radius: 14px;
+  overflow-x: auto;
+}
+.zoom .window { min-width: min(820px, (96dvh - 55px) * 1800 / 1152) }
+dialog button, .back { padding: 11px; font-size: 21px }
+dialog button { position: absolute; top: 0; right: 0 }
+
+#how h2 { text-align: center }
+ol {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6%;
+  padding: 0;
+  margin-top: 65px;
+}
+.number {
+  display: grid;
+  place-items: center;
+  border: 2px solid;
+  border-radius: 50%;
+  width: 60px;
+  height: 60px;
+  background: #ffd333;
+  box-shadow: 3px 4px;
+  transform: rotate(-9deg);
+  font: 900 34px var(--display);
+}
+li:nth-child(2) .number { transform: rotate(8deg) }
+h3 { font-size: clamp(30px, 2.7vw, 44px); margin-block: 22px 10px; letter-spacing: -.022em }
+#faq { border-block: 2px solid; display: grid; grid-template-columns: 43% 57% }
+details + details { border-top: 1px solid #1a1a2e50 }
+summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding-block: 23px;
+  font-size: clamp(20px, 1.7vw, 26px);
+  font-weight: 750;
+  letter-spacing: -.04em;
+}
+summary::-webkit-details-marker { display: none }
+summary svg { flex-shrink: 0; transition: transform .2s }
+details[open] svg { transform: rotate(45deg) }
+details p { padding: 0 32px 26px 0 }
+details a { text-decoration: underline; text-underline-offset: 3px }
+footer { padding-block: 40px; gap: 32px }
+footer a { gap: 5px }
+footer .brand { margin-right: auto }
+
+@media (hover:hover) {
+  nav a:hover, footer a:not(.back, .brand):hover, .learn:hover { text-decoration: underline 3px var(--pink); text-underline-offset: 6px }
+  .github:hover, .choices button:not([aria-pressed=true]):hover, .back:hover, dialog button:hover {
+    background: var(--paper);
+    box-shadow: 2px 3px var(--ink);
+    transform: translate(-2px, -3px);
+  }
+  .download:hover { transform: translateY(-3px); box-shadow: 0 8px var(--pink) }
+  .learn:hover svg { transform: translateY(3px) }
+  .preview:hover { transform: translateY(-3px) }
+}
+.download:active { transform: translateY(4px); box-shadow: 0 1px var(--pink) }
+
+@media (max-width: 1050px) {
+  .wrap { width: 90% }
+  header img { width: 164px }
+  nav, .github { font-size: 16px }
+  .github { padding: 10px 14px }
+  .hero { grid-template-columns: 50% 50% }
+  .intro p { max-width: 18em }
+  .actions { gap: 16px }
+  .download { padding-inline: 1.15em }
+  .learn { font-size: 16px; gap: 5px }
+  .platforms .wrap > svg { font-size: 15px }
+  #faq { grid-template-columns: 40% 60% }
+}
+
+@media (max-width: 850px) {
+  .hero { grid-template-columns: 49% 51% }
+  h1 { font-size: 10.45vw }
+  .intro p { font-size: 18px; margin-block: 22px 25px }
+  .learn { display: none }
+  .platforms span { font-size: 16px }
+  nav { gap: 17px; left: 52% }
+  #faq { grid-template-columns: 1fr; gap: 20px }
+  ol { gap: 4% }
+}
+
+@media (max-width: 720px) {
+  header { padding-top: 22px }
+  header img { width: clamp(135px, 35vw, 165px) }
+  .menu-toggle { display: block; order: 1; padding: 8px 0 8px 12px; font-size: 27px }
+  .github { margin-left: auto; font-size: 14px; gap: 5px; padding: 7px 12px }
+  .github svg { font-size: 19px }
+  .github svg:last-child { display: none }
+  nav {
+    display: none;
+    top: calc(100% + 12px);
+    right: 0;
+    left: auto;
+    transform: none;
+    align-items: stretch;
+    flex-direction: column;
+    gap: 0;
+    background: var(--paper);
+    border: 2px solid;
+    border-radius: 18px;
+    box-shadow: 3px 4px;
+    padding: 8px 0;
+  }
+  nav.open { display: flex }
+  nav a { padding: 12px 28px }
+  .hero { grid-template-columns: 1fr; justify-items: center; padding-block: 45px 35px; gap: 35px; text-align: center }
+  h1 { font-size: min(22vw, 115px); line-height: .91 }
+  .intro p { margin-inline: auto; font-size: clamp(18px, 4.7vw, 21px) }
+  .actions { justify-content: center }
+  .download { padding-inline: 1.45em; font-size: 18px }
+  .mascot { width: min(86%, 390px); animation-name: float }
+  @keyframes float { 0%, 100% { transform: translateY(0) } 50% { transform: translateY(-2%) } }
+  .platforms { padding-block: 20px }
+  .platforms .wrap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 6px }
+  .platforms .wrap > svg { display: none }
+  .platforms span { justify-content: center; font-size: clamp(13px, 3.7vw, 20px) }
+  .section { padding-block: 60px }
+  .gallery { gap: 24px }
+  .gallery p { min-height: 4.5em }
+  .choices { width: 100%; justify-content: center; gap: 6px }
+  .choices button { padding: 9px 11px; font-size: clamp(12px, 3.5vw, 16px); gap: 5px; border-width: 1.5px }
+  .preview { box-shadow: 4px 5px var(--pink); border-width: 2px; border-radius: 12px }
+  .preview svg { font-size: 29px; padding: 6px; bottom: 6px; right: 6px }
+  ol { grid-template-columns: 1fr; gap: 32px; margin-top: 38px }
+  li { display: grid; grid-template-columns: auto 1fr; gap: 6px 20px; align-items: center }
+  .number { width: 42px; height: 42px; font-size: 25px }
+  li p { grid-column: 2 }
+  h3 { margin: 0; font-size: 27px }
+  h2 { font-size: min(12vw, 60px) }
+  summary { font-size: 18px; padding-block: 19px }
+  footer { display: grid; grid-template-columns: auto 1fr auto; font-size: 15px; gap: 22px; padding-block: 26px }
+  footer .brand { grid-column: span 2 }
+  .back { grid-column: 3; grid-row: 1; font-size: 16px }
+}
+
+@media (max-width: 510px) {
+  .choices svg { display: none }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { scroll-behavior: auto }
+  *, *::before, *::after { animation: none !important; transition: none !important }
+  .mascot { transform: none }
+}
